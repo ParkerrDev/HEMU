@@ -20,7 +20,7 @@ U0 Grp3(I64 size,U64 fault_rip)
   I64 op=rg&7;
   U64 arg,res,high,imm;
   if (op==2 || op==3) {
-    RmUnary(op,size);
+    RmRmw(8+op,0,size);
     return;
   }
   if (lockf) {
