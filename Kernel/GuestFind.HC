@@ -51,7 +51,6 @@ U64 GuestHashFind(GUEST_CHAR *st,I64 mask)
 {//Search Adam's table and its parents with one hash of the name.
   I64 i;
   U64 e,t=sym_tbl,hash=GuestHashStr(st);
-  if (!mask) return 0;
   for (i=0;t && i<16;i++,t=GuestU64(t)) {
     e=GuestU64(GuestU64(t+TBL_BODY)+(hash&GuestU64(t+TBL_MASK))*8);
     if (e=GuestNamedRecord(e,st,HASH_STR,0x100000,mask)) return e;

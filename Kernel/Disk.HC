@@ -266,8 +266,7 @@ U0 FatWrite(I64 disk_size,U16 *path,U16 *filename,U8 *src,I64 size)
     short_name[8+i]=FatShortCh(filename[dot+1+i]);
   lfn=(n+12)/13;
   if (pos>=0) {
-    clus=FatEntryClus(fs->dir+pos);
-    if (*(fs->dir+pos+28)(U32 *)) FatChainCnt(fs,clus);
+    clus=FatEntryClus(fs->dir+pos); //Zeroing as it goes ends a cyclic chain.
     while (2<=clus<0xFFFFFF8) {
       i=FatNext(fs,clus);fs->fat[clus]=0;clus=i;
     }

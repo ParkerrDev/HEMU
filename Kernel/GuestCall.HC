@@ -14,14 +14,11 @@ U0 GuestCallRun()
   for (g_gc_steps=0;rip!=g_gc_sentinel && g_gc_steps<g_gc_budget &&
 	!halted;g_gc_steps++)
     Step;
-  if (rip==g_gc_sentinel) {
-    g_gc_res=reg[0];
-    g_gc_state=GC_DONE;
-  } else {
-    g_gc_err=GC_ERR_BUDGET;
-    if (halted) g_gc_err=GC_ERR_FAULT;
-    g_gc_state=GC_FAILED;
-  }
+  if (rip==g_gc_sentinel) g_gc_state=GC_DONE;
+  else if (halted) g_gc_err=GC_ERR_FAULT;
+  else g_gc_err=GC_ERR_BUDGET;
+  if (g_gc_err) g_gc_state=GC_FAILED;
+  g_gc_res=reg[0];
   MemCpy(&g_cpu_st[0],&saved,sizeof(CCpuState));
   g_badop=old_bad;
   icount+=g_gc_steps;
