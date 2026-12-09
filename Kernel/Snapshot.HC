@@ -28,12 +28,8 @@ U0 Frame()
     mem[guest.ms_hard_installed]=1;
   }
   //IRQ1 owns the consumer. Excess events stay queued in the host.
-  while (kbd_qt-kbd_qh<64) {
-    sc=__host_key;
-    if (sc<0)
-      break;
+  while (kbd_qt-kbd_qh<64 && (sc=__host_key)>=0)
     InjectKey(sc);
-  }
   TimeFrame(ClampI64(__host_ns,0,100000000),budget);
   Run(icount+budget);
   Present;

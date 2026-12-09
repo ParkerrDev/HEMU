@@ -147,11 +147,8 @@ I64 FatScan(CWebFat *fs,U16 *filename=NULL,I64 dir_bit=0)
       }
     } else {
       if (!name[0])
-	for (i=0,n=0;i<11;i++) {
-	  if (i==8) {
-	    if (b[i]==32) break;
-	    name[n++]='.';
-	  }
+	for (i=0,n=0;i<11;i++) { //As V5.03's FATFromName.
+	  if (i==8 && b[8]!=32) name[n++]='.';
 	  if (b[i]!=32) name[n++]=b[i];
 	}
       if (filename) {
