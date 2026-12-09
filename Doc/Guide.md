@@ -300,14 +300,15 @@ decision using 32-bit registers in the long-mode interpreter; they do not boot
 its BIOS loader. Independent physical and original-TempleOS probes establish
 the architectural register placement and the native consumer's layout.
 
-The x87 comparison contract follows Intel SDM revision 089: FCOMI/FUCOMI
+The x87 comparison contract follows Intel SDM revision 089: FCOMI
 clear OF/SF/AF, preserve ZF/PF/CF and TOP on unmasked invalid operands, and
 record IE/ES/B. Measurements from Intel i9-14900HX and QEMU/TCG differ in
 this edge case; the host's comparison tests preserve those measurements and
 identify the discrepancy explicitly. Registers currently use binary64, and
 80-bit precision, the complete tag model and pending #MF delivery remain
-unsupported. Unsupported sub-encodings stop with both opcode bytes instead
-of silently succeeding; 80-bit memory operands are explicitly rejected.
+unsupported. Only the forms V5.03 runs or its compiler emits are present;
+the rest stop with both opcode bytes instead of silently succeeding, and
+80-bit memory operands are explicitly rejected.
 Transcendental results use host math and can differ from native
 x87 near integer pixel/texture boundaries.
 
