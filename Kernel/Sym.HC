@@ -13,19 +13,6 @@ U64 GuestU32(U64 a)
 #define GUEST_CHAR U8
 #include "GuestFind"
 
-U64 GuestCallRet(U64 fun,U64 callee,I64 len)
-{//Where fun goes on after its first direct call to callee, 0 if within len
-//bytes it makes none.
-  U64 a;
-  if (!fun || !callee || len<=0 || !GuestRange(fun,5)) return 0;
-  len=MinI64(len,mem_size-fun-4);
-  for (a=fun;a<fun+len;a++)
-    if (mem[a]==0xE8 &&
-	  (a+5+*(mem+a+1)(I32*))&0xFFFFFFFF==callee)
-      return a+5;
-  return 0;
-}
-
 class CGuestDC:CGrLineDC
 {
   I64 flags,win_task,body,depth_buf;
