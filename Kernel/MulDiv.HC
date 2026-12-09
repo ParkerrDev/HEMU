@@ -15,31 +15,17 @@ U64 MulRes(U64 arg1,U64 arg2,I64 size,Bool sign,U64 *_high=NULL)
   return res&mask;
 }
 
-U0 Grp3(I64 size,U64 fault_rip)
-{//F6/F7 share TEST, unary arithmetic, full products and dividends.
-  I64 op=rg&7;
-  U64 arg,res,high,imm;
-  if (op==2 || op==3) {
-    RmRmw(8+op,0,size);
-    return;
-  }
-  if (lockf) {
-    AtomFault;
-    return;
-  }
-  arg=RdRM(size);
-  if (op<=1) {
-    imm=FetchImm(size);
-    Arith(4,arg,imm,size);
-    return;
-  }
-  if (op<=5) res=MulRes(arg,RdReg(0,size),size,op==5,&high);
-  else if (!X86Div(reg[2],reg[0],arg,size,op==7,&res,&high)) {
-    ExceptDiv(fault_rip);
-    return;
-  }
-  if (size==1) WrReg(0,2,res&255|high<<8);
+Bool Div(I64 size,Bool sign,U64 *_quot,U64 *_rem,U64 start)
+{//DX:AX by r/m. A quotient that does not fit faults at the instruction.
+  if (X86Div(reg[2],reg[0],RdRM(size),size,sign,_quot,_rem)) return TRUE;
+  ExceptDiv(start);
+  return FALSE;
+}
+
+U0 AxDx(U64 lo,U64 hi,I64 size)
+{//A product or quotient and its high half or remainder. Bytes use AL, AH.
+  if (size==1) WrReg(0,2,lo&255|hi<<8);
   else {
-    WrReg(0,size,res);WrReg(2,size,high);
+    WrReg(0,size,lo);WrReg(2,size,hi);
   }
 }

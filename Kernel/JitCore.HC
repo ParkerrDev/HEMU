@@ -16,7 +16,7 @@ class CJitDecode
   I64 loop_cc,loop_fall,top_at,top_target,top_count;
   I64 reg_used,reg_dirty,fstack,fused,fdirty;
   Bool fcache,fx,x87,two,term,if_break,compare_head,top_loop,side_exit;
-  Bool no_top_loop,retry_fpr,flags_read,lazy_loop,no_join,joined;
+  Bool no_top_loop,retry_fpr,flags_read,lazy_loop,no_join,joined,lock;
 };
 
 CJitDecode jit_decode;
@@ -29,7 +29,8 @@ CJitDecode jit_decode;
 #include "X86Float"
 #include "JitFpu"
 #include "JitInt"
-#include "JitTwo"
+#include "JitStep"
+#include "X86Step"
 #include "JitDispatch"
 
 I64 *JitConfig()
@@ -68,8 +69,8 @@ I64 JitDispatch()
 
 I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 {
-  I64 attempt,byte,prefix;
-  Bool locked,pfx66,handled,no_top_loop=FALSE,no_join=FALSE;
+  I64 attempt,byte,prefix,at,handled;
+  Bool pfx66,no_top_loop=FALSE,no_join=FALSE;
   CJitDecode *d=&jit_decode;
   CWasmBuf *f=&jit_work;
   jit_code_cnt=cnt;
@@ -90,7 +91,7 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 	  goto jit_retry;
 	}
       d->j=d->i;
-      d->rex=0;d->two=FALSE;d->rep=0;locked=FALSE;pfx66=FALSE;
+      d->rex=0;d->two=FALSE;d->rep=0;d->lock=FALSE;pfx66=FALSE;
       d->seg=0;
       for (prefix=1;prefix<=16;prefix++) {
 	byte=JitImm(1)&255;
@@ -101,7 +102,7 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 	  if (!d->seg) d->seg=-1; //This host did not provide the segment base.
 	} else if (byte==0xF3) d->rep=1;
 	else if (byte==0xF2) d->rep=2;
-	else if (byte==0xF0) locked=TRUE;
+	else if (byte==0xF0) d->lock=TRUE;
 	else if (byte==0x2E || byte==0x36 || byte==0x3E || byte==0x26) {}
 	else if (0x40<=byte<=0x4F) {
 	  d->rex=byte;
@@ -114,21 +115,22 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
       if (d->op==0x0F) {
 	d->two=TRUE;d->op=JitImm(1)&255;
       }
-      if (locked && (jit_host.shared || !AtomOp(d->two<<8|d->op) ||
+      if (d->lock && (jit_host.shared || !AtomOp(d->two<<8|d->op) ||
 	    JitImm(1,FALSE)&0xC0==0xC0))
 	break;
       d->size=4;
       if (d->rex&8) d->size=8;
       else if (pfx66) d->size=2;
-      if (d->two)
-	handled=JitTwoOp(f);
-      else if (0xD8<=d->op<=0xDF) {
+      at=f->cnt;jit_no=jit_stk=FALSE;jit_tmp=JIT_TMP;jit_pend_cnt=0;
+      if (!d->two && 0xD8<=d->op<=0xDF) {
 	if (d->fcache && d->fx) {
 	  no_fpr_cache=TRUE;
 	  goto jit_retry;
 	}
 	handled=JitFpuOp(f);
-      } else handled=JitIntOp(f);
+      } else if ((handled=JitSysOp(f))<0)
+	handled=X86Step(d->two<<8|d->op,d->size,d->i) && !jit_no;
+      if (!handled) f->cnt=at; //Drop a partly translated instruction.
       //An early exit must expose precisely its executed prefix. Time reads
       //and interrupt changes likewise need to return to the device scheduler.
       if (d->top_at>=0 && (d->side_exit || d->x87 || d->fx || d->if_break ||

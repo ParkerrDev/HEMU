@@ -18,14 +18,7 @@ U64 cr0,cr3,cr4,g_cs,g_ss,idtr_base,idtr_limit,gdtr_base,gdtr_limit;
 U64 msr_efer,msr_apic;
 #include "Dev"
 
-#define F_CF 0x0001
-#define F_PF 0x0004
-#define F_AF 0x0010
-#define F_ZF 0x0040
-#define F_SF 0x0080
-#define F_IF 0x0200
-#define F_DF 0x0400
-#define F_OF 0x0800
+#include "X86Decode"
 
 U0 InitMem(U64 sz)
 {//Boundary-spanning reads use padding beyond the guest's RAM limit.
@@ -58,6 +51,11 @@ I64 SignExtTo64(U64 value,I64 size)
   return (value<<shift)(I64)>>shift;
 }
 
+I64 SignOf(U64 value,I64 size)
+{//Every bit a copy of the sign: CWD, CDQ and CQO.
+  return SignExtTo64(value,size)>>63;
+}
+
 I64 FetchImm(I64 size)
 {//A sign-extended immediate. A qword operand takes a dword.
   I64 res;
@@ -67,6 +65,13 @@ I64 FetchImm(I64 size)
     default: size=4;res=*(mem+rip)(I32 *);
   }
   rip+=size;
+  return res;
+}
+
+U64 FetchU64()
+{
+  U64 res=*(mem+rip)(U64 *);
+  rip+=8;
   return res;
 }
 
@@ -85,8 +90,6 @@ U0 WrReg(I64 i,I64 size,U64 value)
 }
 
 #include "Alu"
-
-#include "X86Decode"
 
 U64 RdRM(I64 size)
 {
@@ -228,30 +231,11 @@ U0 Fx(U64 a,Bool restore)
   }
 }
 
-U0 Op0F(I64 sz)
-{//Two-byte opcodes.
-  U64 op2=Fetch8,a,b,*msr,*lim;
+U0 Op0F(I64 op2,I64 sz)
+{//The two-byte opcodes X86Step leaves to the interpreter.
+  U64 a,*msr,*lim;
   I64 d;
-  if (lockf && !AtomOp(0x100|op2)) {
-    AtomFault;
-    return;
-  }
   switch (op2) {
-    case 0x80...0x8F: //Jcc rel32.
-      d=FetchImm(4);
-      if (Cond(op2&15)) rip+=d;
-      break;
-    case 0x90...0x9F: DecodeModRM;WrRM(1,Cond(op2&15)); break;
-    case 0x40...0x4F: //CMOVcc writes a dword destination even when false.
-      DecodeModRM;a=RdRM(sz);
-      if (!Cond(op2&15)) a=RdReg(rg,sz);
-      WrReg(rg,sz,a);
-      break;
-    case 0xB6: case 0xB7: case 0xBE: case 0xBF: //MOVZX and MOVSX.
-      DecodeModRM;d=op2&1+1;a=RdRM(d)&SizeMask(d);
-      if (op2&8) a=SignExtTo64(a,d);
-      WrReg(rg,sz,a);
-      break;
     case 0xBC: case 0xBD: //BSF and BSR leave the destination on zero.
       DecodeModRM;a=RdRM(sz);
       if (!a) rfl|=F_ZF;
@@ -260,10 +244,6 @@ U0 Op0F(I64 sz)
 	if (op2&1) WrReg(rg,sz,Bsr(a));
 	else WrReg(rg,sz,Bsf(a));
       }
-      break;
-    case 0xAF:
-      DecodeModRM;
-      WrReg(rg,sz,MulRes(RdReg(rg,sz),RdRM(sz),sz,TRUE));
       break;
     case 0x31: reg[0]=tsc.u32[0];reg[2]=tsc>>32; break; //RDTSC.
     case 0x30: //WRMSR.
@@ -283,12 +263,6 @@ U0 Op0F(I64 sz)
       DecodeModRM;
       if (isMem && rg&7<2) Fx(ea,rg&1);
       break;
-    case 0xA3: case 0xAB: case 0xB3: case 0xBB: //BT, BTS, BTR and BTC.
-      DecodeModRM;DoBit(op2>>3&3,RdReg(rg,sz),sz);
-      break;
-    case 0xBA:
-      DecodeModRM(1);b=Fetch8&(sz*8-1);DoBit(rg&7-4,b,sz);
-      break;
     default:
       g_badop=0x0F00|op2;halted=2;
       HemuLog("BADOP0F op2=%X rip=%X\n",op2,rip);
@@ -298,10 +272,40 @@ U0 Op0F(I64 sz)
 #include "Video"
 #include "Render"
 
+//X86Step's helpers here compute at once. JitStep.HC has the translator's.
+#define Const
+#define Peek	 mem[rip]
+#define Here	 rip
+#define FlagsGet rfl
+#define FlagsSet rfl=2|~0x10000&
+#define Jump	 rip=
+#define JumpRel	 rip+=
+#define RspAdd	 reg[4]+=
+#define StkChk	 //The translator checks the stack range here.
+
+U0 Branch(I64 cc,I64 disp)
+{
+  if (Cond(cc)) rip+=disp;
+}
+
+U64 Select(Bool cond,U64 a,U64 b)
+{
+  if (cond) return a;
+  return b;
+}
+
+U0 FlagBit(I64 bit,Bool on)
+{
+  if (on) rfl|=bit;
+  else rfl&=~bit;
+}
+
+#include "X86Step"
+
 U0 Step()
 {//One instruction. The render shortcut may replace a whole guest call.
-  U64 op,a,b,r,fault_rip=rip;
-  I64 sz,stk_size=8,d,opn,r2,imm;
+  U64 op,a,fault_rip=rip;
+  I64 sz,stk=8;
 
   if (render_fast && render_gate[rip&0xFFFF] && RenderTry)
     return;
@@ -326,177 +330,47 @@ U0 Step()
   if (0x40<=op<=0x4F) {rex=op;op=Fetch8;}
   else rex=0;
   if (rex&8) sz=8;
-  else if (pfx66) sz=stk_size=2;
+  else if (pfx66) sz=stk=2;
   else sz=4;
-
+  if (op==0x0F) op=0x100|Fetch8;
   if (lockf && !AtomOp(op)) { AtomFault; return; }
-  if (op<0x40 && op&7<=5) {
-    if (!(op&1)) sz=1;
-    opn=op>>3;
-    if (op&7<2) {
-      DecodeModRM;
-      RmRmw(opn,RdReg(rg,sz),sz);
-    } else {
-      if (op&4) {
-	r2=0;b=FetchImm(sz);
-      } else {
-	DecodeModRM;
-	r2=rg;b=RdRM(sz);
-      }
-      r=Arith(opn,RdReg(r2,sz),b,sz);
-      if (opn!=7) WrReg(r2,sz,r);
-    }
+  if (X86Step(op,sz,fault_rip))
     return;
-  }
-  if (0x88<=op<=0x8B) { //MOV r/m,r and MOV r,r/m.
-    if (!(op&1)) sz=1;
-    DecodeModRM;
-    if (op&2) WrReg(rg,sz,RdRM(sz));
-    else WrRM(sz,RdReg(rg,sz));
-    return;
-  }
-
   switch (op) {
-    case 0x90: break;
     case 0xF4: halted=1; break;
     case 0xD8...0xDF: //x87 escapes.
-      b=mem[rip];
+      a=mem[rip];
       if (!OpX87(op)) {
-	g_badop=op<<8|b;halted=2;
+	g_badop=op<<8|a;halted=2;
 	HemuLog("BADOPX87 op=%X rip=%X\n",g_badop,rip);
       }
       break;
-    case 0xF9: rfl|=F_CF; break; //STC, in Demo/Asm/AsmAndC3.
-    case 0xFC: rfl&=~F_DF; break; //CLD.
-    case 0xFD: rfl|=F_DF; break; //STD.
-    case 0x0F: Op0F(sz); break;
-    case 0x80: sz=1;
-    case 0x81: case 0x83: //Group 1 with an immediate.
-      d=X86ImmLen(sz);
-      if (op==0x83) d=1;
-      DecodeModRM(d);RmRmw(rg&7,FetchImm(d),sz);
-      break;
-
-    case 0x84: sz=1;
-    case 0x85: DecodeModRM;Arith(4,RdRM(sz),RdReg(rg,sz),sz); break;
-    case 0xA8: sz=1;
-    case 0xA9: b=FetchImm(sz);Arith(4,RdReg(0,sz),b,sz); break;
-
-    case 0x86: DecodeModRM; RmRmw(12,RdReg(rg,1),1); break;
-    case 0x87: DecodeModRM; RmRmw(12,RdReg(rg,sz),sz); break;
-    case 0xC6: sz=1;
-    case 0xC7: //MOV r/m,imm. A qword takes a sign-extended dword.
-      DecodeModRM(X86ImmLen(sz));WrRM(sz,FetchImm(sz));
-      break;
-    case 0x8D: DecodeModRM;WrReg(rg,sz,ea); break; //LEA.
-    case 0x63: //MOVSXD. REX.W widens a dword; 66 selects a word.
-      DecodeModRM;d=X86ImmLen(sz);
-      WrReg(rg,sz,SignExtTo64(RdRM(d),d));
-      break;
-    case 0x9C: StkPush(rfl); break; //PUSHFQ.
-    case 0x9D: rfl=StkPop&~0x10000|2; break; //POPFQ.
-    case 0x8F:
-      b=DecodeModRM;
-      if (rg&7) {g_badop=0x8F;halted=2;}
-      else {
-	a=StkPop(stk_size);
-	if (b) ea+=stk_size;
-	WrRM(stk_size,a);
-      }
-      break;
-    case 0x69: case 0x6B: //IMUL r,r/m,imm.
-      d=X86ImmLen(sz);
-      if (op==0x6B) d=1;
-      DecodeModRM(d);
-      a=RdRM(sz);imm=FetchImm(d);
-      WrReg(rg,sz,MulRes(a,imm,sz,TRUE));
-      break;
-
-    case 0xB0...0xB7: sz=1;
-    case 0xB8...0xBF:
-      if (sz==8) {
-	a=*(mem+rip)(U64 *);rip+=8;
-      } else a=FetchImm(sz);
-      WrReg(op&7|rex_base,sz,a);
-      break;
-
-    case 0xC0...0xC1: case 0xD0...0xD3: //Group 2 by imm8, one or CL.
-      if (!(op&1)) sz=1;
-      DecodeModRM(op<0xD0);
-      if (op<0xD0) d=Fetch8;
-      else if (op&2) d=reg[1].u8[0];
-      else d=1;
-      DoShift(rg&7,d,sz);
+    case 0x100...0x1FF: Op0F(op&255,sz); break;
+    case 0x86: sz=1;
+    case 0x87: DecodeModRM;RmRmw(12,RdReg(rg,sz),sz); break;
+    case 0xC9: //LEAVE.
+      reg[4]=reg[5];WrReg(5,stk,StkPop(stk));
       break;
     case 0xD7: //XLAT.
       reg[0].u8[0]=RdMem(reg[3]+reg[0].u8[0]+g_segbase,1);
       break;
-
-    //Only Group 3 TEST has an immediate following the displacement.
-    case 0xF6: case 0xF7:
-      if (op==0xF6) sz=1;
-      d=0; if (mem[rip]>>3&7<=1) d=X86ImmLen(sz);
-      DecodeModRM(d);Grp3(sz,fault_rip);
-      break;
-
-    case 0xFE: sz=1;
-    case 0xFF:
-      DecodeModRM;
-      d=rg&7;
-      if (d<2) RmRmw(8+d,0,sz);
-      else if (op==0xFE) {g_badop=op;halted=2;}
-      else if (lockf) AtomFault;
-      else if (d==2) {a=RdRM(8);StkPush(rip);rip=a;}
-      else if (d==4) rip=RdRM(8);
-      else if (d==6) StkPush(RdRM(stk_size),stk_size);
-      else {g_badop=op;halted=2;}
-      break;
-
-    case 0x50...0x5F: //PUSH/POP register, including RSP itself.
-      r2=op&7|rex_base;
-      if (op&8) WrReg(r2,stk_size,StkPop(stk_size));
-      else StkPush(RdReg(r2,stk_size),stk_size);
-      break;
-    case 0x68: case 0x6A:
-      if (op==0x6A) a=FetchImm(1);
-      else a=FetchImm(stk_size);
-      StkPush(a,stk_size);
-      break;
-    case 0xC9:
-      reg[4]=reg[5];WrReg(5,stk_size,StkPop(stk_size));
-      break;
-    case 0x99: WrReg(2,sz,SignExtTo64(reg[0],sz)>>63); break; //CWD/CDQ/CQO.
-
     case 0x6C...0x6F: if (sz==8) sz=4; //INS/OUTS have no 64-bit operand.
     case 0xA4...0xA7: case 0xAA...0xAF:
       if (!(op&1)) sz=1;
       DoStr(op,sz);
       break;
-    case 0x70...0x7F: //Jcc rel8.
-      d=FetchImm(1);
-      if (Cond(op&15)) rip+=d;
-      break;
-    case 0xEB: d=FetchImm(1);rip+=d; break;
-    case 0xE2: d=FetchImm(1);if (--reg[1]) rip+=d; break; //LOOP.
-    case 0xE9: d=FetchImm(4);rip+=d; break;
-    case 0xE8: d=FetchImm(4);StkPush(rip);rip+=d; break;
-    case 0xC2: d=RdMem(rip,2);rip=StkPop;reg[4]+=d; break; //RET imm16.
-    case 0xC3: rip=StkPop; break;
-
-    case 0xFA: rfl&=~F_IF; break; //CLI.
-    case 0xFB: rfl|=F_IF; break; //STI.
+    case 0xE2: a=FetchImm(1);if (--reg[1]) rip+=a; break; //LOOP.
     case 0xE4...0xE7: case 0xEC...0xEF: //IN and OUT, immediate port or DX.
-      if (op&8) d=reg[2].u16[0]; else d=Fetch8;
+      if (op&8) a=reg[2].u16[0]; else a=Fetch8;
       if (!(op&1)) sz=1;
-      if (op&2) IoOutWidth(d,RdReg(0,sz),sz);
-      else WrReg(0,sz,IoInWidth(d,sz));
+      if (op&2) IoOutWidth(a,RdReg(0,sz),sz);
+      else WrReg(0,sz,IoInWidth(a,sz));
       break;
     case 0xCD: DoInt(Fetch8); break; //INT n.
     case 0xCF: //IRETQ.
       rip=StkPop;g_cs=StkPop;rfl=StkPop;a=StkPop;
       g_ss=StkPop;reg[4]=a;
       break;
-
     default:
       g_badop=op;halted=2;
       HemuLog("BADOP op=%X rip=%X b=%X %X %X %X\n",op,rip,
