@@ -32,10 +32,9 @@ U0 TimeFrame(I64 ns,I64 n)
 
 U0 TimeRst()
 {//Reset devices before loading a machine's saved clocks and registers.
-  tsc=hpet_ctr=hpet_frac=0;
+  tsc=hpet_ctr=hpet_frac=pit_counter=pit_frac=0;
   hpet_freq=100000000;
   MemSet(pit,0,sizeof(pit));
-  pit_counter=pit_frac=0;
   pit_latch=-1;
   pit_rlo=TRUE;
   TimeFrame(0,0);

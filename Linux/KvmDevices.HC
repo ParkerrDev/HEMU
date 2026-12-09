@@ -28,13 +28,11 @@ Bool KvmDevicesInit(U64 task)
 
 U64 KvmMmioRead(U64 addr)
 {
-  I64 ns;
-  U64 ticks;
-  if (addr!=0xFED000F0 && addr!=0xFED000F4) return 0;
-  ns=KbdNow()-kvm_ns0;
-  ticks=kvm_hpet0+ns/NS_SEC*kvm_hpet_freq+ns%NS_SEC*kvm_hpet_freq/NS_SEC;
-  if (addr==0xFED000F4) return ticks>>32;
-  return ticks;
+  I64 ns=KbdNow()-kvm_ns0;
+  U64 ticks=kvm_hpet0+ns/NS_SEC*kvm_hpet_freq+ns%NS_SEC*kvm_hpet_freq/NS_SEC;
+  if (addr==MMIO_HPET+0xF4) return ticks>>32;
+  if (addr==MMIO_HPET+0xF0) return ticks;
+  return 0;
 }
 
 Bool KvmVideo(U64 *dst)
@@ -44,12 +42,6 @@ Bool KvmVideo(U64 *dst)
   body=GuestU64(dc+kvm_dc_body);
   if (!body || body>mem_size || mem_size-body<153600) return FALSE;
   return VideoPlanes(mem+body,dst,TRUE);
-}
-
-U64 KvmPortIn(I64 port,I64 size)
-{
-  if (port==0x1F0 && ata_wr) return 0;
-  return IsaIn(port,size);
 }
 
 U0 KvmPortOut(I64 port,U64 v,I64 size)
@@ -71,7 +63,7 @@ U0 KvmSpeaker(U8 *dst,I64 count,I64 divisor,Bool on)
     MemSet(dst,128,count);
     return;
   }
-  step=1193182.0/divisor/SND_RATE;
+  step=PIT_FREQ;step/=divisor*SND_RATE;
   while (count--) {
     kvm_spk_phase+=step;
     kvm_spk_phase-=Floor(kvm_spk_phase);

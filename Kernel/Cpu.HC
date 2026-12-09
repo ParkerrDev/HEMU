@@ -382,7 +382,7 @@ U0 Step()
     return;
   if (g_capture_gate[rip&0xFFFF]) {
     if (rip==g_capture_text)
-      CaptureFrom(GuestU64(GuestU64(guest.gr_dc2)+of_dc.body));
+      CaptureBuf(GuestU64(GuestU64(guest.gr_dc2)+of_dc.body),FALSE);
     if (rip==g_capture_rip)
       VideoCapture;
   }

@@ -13,11 +13,6 @@ U0 CaptureBuf(U64 src,Bool planar)
   __capture_unlock;
 }
 
-U0 CaptureFrom(U64 src)
-{
-  CaptureBuf(src,FALSE);
-}
-
 U0 VideoCapture()
 {//The completed planar screen image includes TempleOS's native zoom.
   U64 dc=GuestU64(video_image);
