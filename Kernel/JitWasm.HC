@@ -4,8 +4,7 @@
 
 class CWasmBuf
 {
-  I64 cnt;
-  Bool overflow;
+  I64 cnt; //WASM_BUF_SIZE+1 marks a full buffer that rejected a write.
   U8 data[WASM_BUF_SIZE];
 };
 
@@ -14,92 +13,63 @@ U0 WasmByte(CWasmBuf *buf,I64 value)
   if (buf->cnt<WASM_BUF_SIZE)
     buf->data[buf->cnt++]=value;
   else
-    buf->overflow=TRUE;
+    buf->cnt=WASM_BUF_SIZE+1;
 }
 
-U0 WasmUleb(CWasmBuf *buf,U64 value)
-{
-  I64 byte;
-  do {
-    byte=value&0x7F;
-    value>>=7;
-    if (value) byte|=0x80;
-    WasmByte(buf,byte);
-  } while (value);
-}
-
-U0 WasmSleb(CWasmBuf *buf,I64 value)
-{
-  I64 byte;
-  Bool more;
-  do {
-    byte=value&0x7F;
-    value>>=7;
-    more=!(value==0 && !(byte&0x40) || value==-1 && byte&0x40);
-    if (more) byte|=0x80;
-    WasmByte(buf,byte);
-  } while (more);
+U0 WasmArg(CWasmBuf *buf,I64 op,U64 value,Bool signed_leb=FALSE)
+{//An immediate ends when its remaining bits are all zero or all sign bits.
+  U64 fill=0,limit=127;
+  if (signed_leb) {fill=value(I64)>>63;limit=63;}
+  if (op>=0) {
+    if (value^fill<=limit && buf->cnt<=WASM_BUF_SIZE-2) {
+      *(buf->data+buf->cnt)(U16 *)=op|(value&127)<<8;
+      buf->cnt+=2;
+      return;
+    }
+    WasmByte(buf,op);
+  }
+  while (value^fill>limit) {
+    WasmByte(buf,value|128);value=value>>7|fill<<57;
+  }
+  WasmByte(buf,value&127);
 }
 
 U0 WasmI32(CWasmBuf *buf,I64 value)
 {
-  WasmByte(buf,W_I32_CONST);WasmSleb(buf,value<<32>>32);
+  WasmArg(buf,W_I32_CONST,value<<32>>32,TRUE);
 }
 
 U0 WasmI64(CWasmBuf *buf,I64 value)
 {
-  WasmByte(buf,W_I64_CONST);WasmSleb(buf,value);
+  WasmArg(buf,W_I64_CONST,value,TRUE);
 }
 
-U0 WasmArg(CWasmBuf *buf,I64 op,I64 value)
-{
-  WasmByte(buf,op);WasmUleb(buf,value);
+U0 WasmImmOp(CWasmBuf *f,I64 op,I64 value)
+{//Apply an i64 instruction to the stack value and a constant operand.
+  WasmI64(f,value);WasmByte(f,op);
 }
 
 U0 WasmMem(CWasmBuf *buf,I64 op,I64 offset=0,I64 align=3)
 {
-  WasmByte(buf,op);WasmUleb(buf,align);WasmUleb(buf,offset);
+  WasmArg(buf,op,align);WasmArg(buf,-1,offset);
 }
 
-U0 WasmLd64(CWasmBuf *buf)
+U0 WasmWordRd(CWasmBuf *f,I64 addr)
 {
-  WasmMem(buf,W_I64_LOAD);
-}
-
-U0 WasmSt64(CWasmBuf *buf)
-{
-  WasmMem(buf,W_I64_STORE);
-}
-
-U0 WasmIf(CWasmBuf *buf,I64 type=0x40)
-{
-  WasmByte(buf,W_IF);WasmByte(buf,type);
+  WasmI32(f,addr);WasmMem(f,W_I64_LOAD);
 }
 
 U0 WasmCopy(CWasmBuf *buf,U8 *data,I64 cnt)
 {
-  I64 i;
-  for (i=0;i<cnt;i++)
-    WasmByte(buf,data[i]);
-}
-
-U0 WasmInsert(CWasmBuf *buf,I64 at,U8 *data,I64 cnt)
-{
-  I64 i;
-  if (at<0 || at>buf->cnt || cnt<0 || cnt>WASM_BUF_SIZE-buf->cnt) {
-    buf->overflow=TRUE;
+  if (cnt<0 || cnt>WASM_BUF_SIZE-buf->cnt) {
+    buf->cnt=WASM_BUF_SIZE+1;
     return;
   }
-  for (i=buf->cnt-1;i>=at;i--)
-    buf->data[i+cnt]=buf->data[i];
-  for (i=0;i<cnt;i++)
-    buf->data[at+i]=data[i];
+  MemCpy(buf->data+buf->cnt,data,cnt);
   buf->cnt+=cnt;
 }
 
-U0 JitCopy(U8 *dst,U8 *src,I64 cnt)
-{
-  I64 i;
-  for (i=0;i<cnt;i++)
-    dst[i]=src[i];
+U0 WasmCase(CWasmBuf *f,U8 *code,I64 *offsets,I64 op)
+{//Inline the selected return expression of a HolyC switch.
+  WasmCopy(f,code+offsets[op],offsets[op+1]-offsets[op]);
 }

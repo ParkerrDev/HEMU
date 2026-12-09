@@ -1,7 +1,7 @@
 //HEMU on an x86-64 Linux: the processor runs TempleOS itself, through KVM,
 //from the capture beside this program (RAM.BIN, Regs.TXT, Disk.BIN). Linux
-//has the PIC, the PIT and the APICs. This file is the rest of the PC that
-//TempleOS uses, in a Wayland window. See make_hemu.
+//has the PIC, the PIT and the APICs. HolyC supplies the remaining devices.
+//This host connects them to KVM, Wayland and ALSA. See make_hemu.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,25 +39,9 @@ typedef bool Bool;
 #define SCRN_H		480
 #define PLANE_SIZE	(SCRN_W*SCRN_H/8)
 #define BLK_SIZE	512
+#define MemCpy		memcpy
+#define MemSet		memset
 #define CORES_NUM	16
-#define PIT_FREQ	1193182 //Hz
-#define SND_RATE	48000 //Hz
-#define SND_VOL		24
-
-//V5.03's records (Kernel/KernelA.HH): CTask.hash_table, CHashTable.mask
-//and body, CHash.str and type, CHashGlblVar.data_addr,
-//CHashClass.member_lst_and_root, CMemberLst.str and offset.
-#define HTT_GLBL_VAR	8
-#define HTT_CLASS	0x10
-#define TASK_HASH_TABLE	976
-#define TBL_MASK	8
-#define TBL_BODY	24
-#define HASH_STR	8
-#define HASH_TYPE	16
-#define VAR_DATA_ADDR	120
-#define CLASS_MEMBERS	88
-#define ML_STR		40
-#define ML_OFFSET	80
 
 char **args,*tst; //tst is the play check's directory, from -t.
 U8 *mem,*dsk; //The guest's RAM and its disk C.
@@ -65,10 +49,6 @@ I64 mem_size,dsk_size;
 I32 kvm,vm,core_fd[CORES_NUM];
 struct kvm_run *core_run[CORES_NUM];
 pthread_mutex_t dev_lock=PTHREAD_MUTEX_INITIALIZER;
-
-U64 hash_tbl, //The captured task's table. Its chain ends at Adam's.
-	ms_pos,ms_pos_text,ms_presnap,ms_lb,ms_rb,gr_dc1,gr_zoomed_dc,gr_scrn_zoom;
-I64 dc_body,hpet0,hpet_freq,ns0;
 
 I32 wl,scrn_evt, //The compositor's socket. A finished frame wakes scrn_evt.
 	tst_keys=-1;
@@ -78,17 +58,25 @@ U32 wl_id=2, //The next object's id. The display is 1.
 	*buf,pal[16];
 I64 win_w=SCRN_W,win_h=SCRN_H,win_scale=120, //The compositor's units.
 	buf_w,buf_h,zoom,off_x,off_y,ms_z;
-U64 scrn[SCRN_W*SCRN_H/8],spread[256]; //The last frame, a color a byte.
+U64 scrn[SCRN_W*SCRN_H/8]; //The last frame, a color a byte.
 
-U8 kbd_q[64],vga_dac[768],*ata_ptr,
-	//evdev's keys 96 to 111, each sent after 0xE0.
-	kbd_ext[16]={0x1C,0x1D,0x35,0x37,0x38,0,0x47,0x48,
+//evdev's keys 96 to 111, each sent after 0xE0.
+U8 kbd_ext[16]={0x1C,0x1D,0x35,0x37,0x38,0,0x47,0x48,
 	0x49,0x4B,0x4D,0x4F,0x50,0x51,0x52,0x53};
-U16 ata_reg[8];
+U8 *AtaBuffer(I64 lba,I64 cnt,Bool)
+{//The private mapping is the native ATA transfer buffer.
+  if (lba<0 || lba>dsk_size/BLK_SIZE-cnt) return NULL;
+  return dsk+lba*BLK_SIZE;
+}
+
+U0 __host_disk_wr(I64,I64,U8 *)
+{//The transfer already wrote the mapped sectors.
+}
+
+#include "../Kernel/Ata.HC"
 U64 kbd_down[2]; //A bit a key that is held.
-I64 kbd_head,kbd_tail,kbd_cmd,kbd_type,kbd_rpt_key,kbd_rpt_ns,
-	rtc_idx,vga_idx,vga_rd,vga_wr,ata_len,ms_wheel;
-Bool ata_wr,tst_frame;
+I64 ms_wheel;
+Bool tst_frame;
 
 class CWlGlbl
 {public:
@@ -137,82 +125,27 @@ U8 *FileMap(const char *name,I64 *_size)
   return res;
 }
 
-U64 GuestU64(U64 a)
-{//Eight bytes of guest RAM, 0 outside it.
-  if (a<mem_size-8)
-    return *(U64 *)(mem+a);
-  return 0;
+//Guest words can start at any byte, including unaligned symbol records.
+template<class T> T GuestLoad(U8 *p)
+{
+  T value;
+  memcpy(&value,p,sizeof(value));
+  return value;
+}
+#define GuestLoad64 GuestLoad<U64>
+#define GuestLoad32 GuestLoad<U32>
+U0 GuestStore64(U8 *p,I64 value) {memcpy(p,&value,sizeof(value));}
+
+I64 ClampI64(I64 v,I64 lo,I64 hi)
+{
+  return v<lo?lo:v>hi?hi:v;
 }
 
-U64 SymFind(const char *st,I64 type)
-{//TempleOS's record of a name: HashFind, Kernel/KHashA.HC.
-  U64 h=0,tbl,tmph;
-  const char *ptr;
-  for (ptr=st;*ptr;ptr++)
-    h=(h<<1)+(h>>63)+*ptr;
-  h+=(h>>16)+(h>>15&1);
-  for (tbl=hash_tbl;tbl;tbl=GuestU64(tbl))
-    for (tmph=GuestU64(GuestU64(tbl+TBL_BODY)+(h&GuestU64(tbl+TBL_MASK))*8);
-	  tmph;tmph=GuestU64(tmph))
-      if (GuestU64(tmph+HASH_TYPE)&type &&
-	    !strcmp((char *)mem+GuestU64(tmph+HASH_STR),st))
-	return tmph;
-  fprintf(stderr,"HEMU: this TempleOS has no %s\n",st);
-  exit(1);
-}
-
-I64 Member(const char *cls,const char *st)
-{//Offset of a member in the guest's class.
-  U64 tmpm=GuestU64(SymFind(cls,HTT_CLASS)+CLASS_MEMBERS);
-  while (tmpm && strcmp((char *)mem+GuestU64(tmpm+ML_STR),st))
-    tmpm=GuestU64(tmpm);
-  if (!tmpm)
-    SymFind(st,0);
-  return GuestU64(tmpm+ML_OFFSET);
-}
-
-U64 Var(const char *st,const char *cls,const char *member)
-{//Where a member of the guest's global variable lives.
-  return GuestU64(SymFind(st,HTT_GLBL_VAR)+VAR_DATA_ADDR)+Member(cls,member);
-}
-
-U0 SymInit(U64 task)
-{//What HEMU reads and writes in TempleOS, by its own names.
-  I64 i,j;
-  hash_tbl=GuestU64(task+TASK_HASH_TABLE);
-  ms_pos=Var("ms","CMsStateGlbls","pos");
-  ms_pos_text=Var("ms","CMsStateGlbls","pos_text");
-  ms_presnap=Var("ms","CMsStateGlbls","presnap");
-  ms_lb=Var("ms","CMsStateGlbls","lb");
-  ms_rb=Var("ms","CMsStateGlbls","rb");
-  //The pointer is HEMU's. With irqs_working, WinMgr does not poll port
-  //0x64 for mouse bytes that would take a key's.
-  mem[Var("ms_hard","CMsHardStateGlbls","installed")]=TRUE;
-  mem[Var("ms_hard","CMsHardStateGlbls","irqs_working")]=TRUE;
-  //The capture's CD drive T: has no device here. A drive without its
-  //signature throws 'Drv' (DrvChk, Kernel/BlkDev/DskDrv.HC).
-  if (i=GuestU64(Var("blkdev","CBlkDevGlbls","let_to_drv")+('T'-'A')*8))
-    *(U32 *)(mem+i+Member("CDrv","dv_signature"))=0;
-  gr_dc1=Var("gr","CGrGlbls","dc1");
-  gr_zoomed_dc=Var("gr","CGrGlbls","zoomed_dc");
-  gr_scrn_zoom=Var("gr","CGrGlbls","scrn_zoom");
-  dc_body=Member("CDC","body");
-  //The capture has no HPET count. Its clock goes on from the last time
-  //it drew the screen, so what waits on tS wakes in the same epoch.
-  hpet_freq=GuestU64(Var("cnts","CCntsGlbls","HPET_freq"));
-  hpet0=GuestU64(Var("cnts","CCntsGlbls","HPET_initial"))+hpet_freq*
-	*(F64 *)(mem+Var("winmgr","CWinMgrGlbls","last_refresh_tS"));
-  ns0=Ns();
-  for (i=0;i<256;i++)
-    for (j=0;j<8;j++)
-      spread[i]|=(U64)(i>>j&1)<<j*8;
-}
-
-U64 Hpet()
-{//The HPET's main counter.
-  I64 d=Ns()-ns0;
-  return hpet0+d/NS_SEC*hpet_freq+d%NS_SEC*hpet_freq/NS_SEC;
-}
+#define GUEST_CHAR const char
+#define RAM_SIZE ((U64)mem_size)
+#define class struct
+#include "../Kernel/GuestFind.HC"
+#undef class
 
 U0 Irq(I64 num)
 {//One edge on a line of the PIC.
@@ -345,30 +278,9 @@ U0 WinNew()
   Wl(wl_surf,6,""); //commit
 }
 
-U0 KbdPut(I64 b)
-{//A byte from the keyboard, and its IRQ 1.
-  if (kbd_tail-kbd_head<64) {
-    kbd_q[kbd_tail++&63]=b;
-    Irq(1);
-  }
-}
-
-U0 ScPut(I64 sc)
-{//A set 1 scan code: 0x100 more if 0xE0 comes before it.
-  if (kbd_tail-kbd_head>62)
-    return;
-  if (sc&0x100)
-    KbdPut(0xE0);
-  KbdPut(sc&0xFF);
-}
-
-U0 KbdRpt()
-{//The held key again, at the rate TempleOS set with command 0xF3.
-  while (kbd_rpt_key && Ns()>=kbd_rpt_ns) {
-    ScPut(kbd_rpt_key);
-    kbd_rpt_ns+=((kbd_type&7)+8<<(kbd_type>>3&3))*(NS_SEC/240);
-  }
-}
+#define KbdIrq Irq
+#define KbdNow Ns
+#include "../Kernel/Kbd.HC"
 
 U0 KeySet(I64 key,Bool down)
 {//An evdev key goes down or up. Up to F12 its number is its scan code.
@@ -382,39 +294,23 @@ U0 KeySet(I64 key,Bool down)
     return;
   if (down) {
     kbd_down[key>>6]|=1UL<<(key&63);
-    if (!strchr("\x1D\x2A\x36\x38\x3A\x45\x46",sc&0xFF)) {
-      kbd_rpt_key=sc;
-      kbd_rpt_ns=Ns()+((kbd_type>>5&3)+1)*(NS_SEC/4);
-    }
+
   } else {
     if (!(kbd_down[key>>6]>>(key&63)&1))
       return;
     kbd_down[key>>6]&=~(1UL<<(key&63));
-    if (sc==kbd_rpt_key)
-      kbd_rpt_key=0;
     sc|=0x80;
   }
-  ScPut(sc);
+  if (kbd_qt-kbd_qh>62) return;
+  if (sc&0x100) InjectKey(0xE0);
+  InjectKey(sc&0xFF);
 }
 
 U0 MsSet(I32 x,I32 y)
 {//The pointer, in 256ths of the compositor's units, is TempleOS's mouse.
   x=((I64)x*buf_w/win_w/256-off_x)/zoom;
   y=((I64)y*buf_h/win_h/256-off_y)/zoom;
-  if (x<0)
-    x=0;
-  if (x>=SCRN_W)
-    x=SCRN_W-1;
-  if (y<0)
-    y=0;
-  if (y>=SCRN_H)
-    y=SCRN_H-1;
-  *(I64 *)(mem+ms_pos)=x;
-  *(I64 *)(mem+ms_pos+8)=y;
-  *(I64 *)(mem+ms_presnap)=x; //WinQueIPMsgs detects motion here.
-  *(I64 *)(mem+ms_presnap+8)=y;
-  *(I64 *)(mem+ms_pos_text)=x/8;
-  *(I64 *)(mem+ms_pos_text+8)=y/8;
+  GuestMouseXY(x,y);
 }
 
 U0 WlEvt(U32 *m)
@@ -461,16 +357,15 @@ U0 WlEvt(U32 *m)
       MsSet(m[3],m[4]);
     else if (op==3) {//button: serial,time,button,state
       if (m[4]==0x110)
-	mem[ms_lb]=m[5];
+	mem[guest.ms_lb]=m[5]!=0;
       else if (m[4]==0x111)
-	mem[ms_rb]=m[5];
+	mem[guest.ms_rb]=m[5]!=0;
     } else if (op==4 && !m[3]) {//axis: time,axis,value. A wheel's click
 //is 15.0, 3840 in 1/256ths. A touchpad sends a little each frame.
       ms_wheel+=(I32)m[4];
       ms_z+=ms_wheel/3840;
       ms_wheel%=3840;
-      *(I64 *)(mem+ms_pos+16)=ms_z;
-      *(I64 *)(mem+ms_presnap+16)=ms_z;
+      GuestMouseAxis(of_d3.z,ms_z,FALSE);
     }
   } else if (obj==wl_kbd) {
     if (op==3) //key: serial,time,key,state
@@ -515,11 +410,11 @@ U0 WinTask()
   pfd[0].events=pfd[1].events=pfd[2].events=POLLIN;
   while (TRUE) {
     wait=-1; //Until the held key repeats.
-    if (kbd_rpt_key && (wait=(kbd_rpt_ns-Ns())/1000000+1)<0)
-      wait=0;
+    if (kbd_repeat_key && (wait=(kbd_repeat_ns-Ns())/1000000+1)<1)
+      wait=1;
     poll(pfd,3,wait);
     pthread_mutex_lock(&dev_lock);
-    KbdRpt();
+    KbdTick();
     if (pfd[2].revents)
       TstKeys();
     if (pfd[0].revents) {
@@ -552,195 +447,45 @@ U0 FrameWrite()
   tst_frame=FALSE;
 }
 
-U0 ScrnGet()
-{//TempleOS is about to write the frame it finished to the VGA's planes
-//(GrUpdateVGAGraphics, Adam/Gr/GrScrn.HC). The frame is four planes of a
-//bit a pixel, the leftmost lowest.
-  U64 dc=GuestU64(gr_dc1),body,v,cnt=0;
-  U8 *src;
-  I64 i;
-  if (GuestU64(gr_scrn_zoom)!=1)
-    dc=GuestU64(gr_zoomed_dc);
-  body=GuestU64(dc+dc_body);
-  if (body+4*PLANE_SIZE>mem_size)
-    return;
-  src=mem+body;
-  for (i=0;i<PLANE_SIZE;i++) {
-    v=spread[src[i]]|spread[src[PLANE_SIZE+i]]<<1|
-	  spread[src[2*PLANE_SIZE+i]]<<2|spread[src[3*PLANE_SIZE+i]]<<3;
-    if (v!=scrn[i]) {
-      scrn[i]=v;
-      cnt=1;
-    }
-  }
-  if (cnt)
-    write(scrn_evt,&cnt,8);
-  if (tst_frame)
-    FrameWrite();
-}
+#include "../Kernel/VideoPlanes.HC"
 
-U0 PalSet(I64 i)
-{//A VGA color's six bits a gun, as the window's eight.
-  U8 *c=vga_dac+i*3;
+U0 __host_palette(I64 i,I64 rgb)
+{
   U64 cnt=1;
-  pal[i]=c[0]*255/63<<16|c[1]*255/63<<8|c[2]*255/63;
+  pal[i]=rgb;
   write(scrn_evt,&cnt,8);
 }
 
-U0 PalInit()
-{//The 16 colors a VGA powers on with.
-  I64 i,j;
-  for (i=0;i<16;i++) {
-    for (j=0;j<3;j++)
-      vga_dac[i*3+j]=(i>>(2-j)&1)*42+(i>>3)*21;
-    if (i==6)
-      vga_dac[i*3+1]=21;
-    PalSet(i);
-  }
-}
+#include "../Kernel/Vga.HC"
 
-U0 AtaCmd(I64 cmd)
-{//Sectors to read or write. TempleOS sends a 48 bit address high bytes
-//first, so each register keeps its last two bytes.
-  I64 cnt=ata_reg[2],
-	blk=ata_reg[3]&0xFF|(ata_reg[4]&0xFF)<<8|(ata_reg[5]&0xFF)<<16|
-	(I64)(ata_reg[3]>>8)<<24|(I64)(ata_reg[4]>>8)<<32|
-	(I64)(ata_reg[5]>>8)<<40;
-  if (!cnt || cnt>256)
-    cnt=256;
-  ata_len=0;
-  ata_wr=FALSE;
-  switch (cmd) {
-    case 0x30:
-    case 0x34:
-    case 0x39:
-    case 0xC5:
-      ata_wr=TRUE;
-    case 0x20:
-    case 0x21:
-    case 0x24:
-    case 0x29:
-    case 0xC4:
-      if ((blk+cnt)*BLK_SIZE<=dsk_size) {
-	ata_ptr=dsk+blk*BLK_SIZE;
-	ata_len=cnt*BLK_SIZE;
-      }
-  }
-  memset(ata_reg,0,sizeof(ata_reg));
-}
-
-I64 Rtc(I64 idx)
-{//The CMOS clock: the host's time, binary and 24 hour.
+I64 __host_time(I64)
+{//Host local calendar, one byte per field. Sunday is zero in TempleOS.
   time_t t=time(NULL);
-  struct tm *tm=localtime(&t);
-  switch (idx) {
-    case 0:
-      return tm->tm_sec;
-    case 2:
-      return tm->tm_min;
-    case 4:
-      return tm->tm_hour;
-    case 6:
-      return tm->tm_wday+1;
-    case 7:
-      return tm->tm_mday;
-    case 8:
-      return tm->tm_mon+1;
-    case 9:
-      return tm->tm_year%100;
-    case 0x0B:
-      return 6;
-  }
-  return 0;
+  struct tm cal;
+  localtime_r(&t,&cal);
+  return cal.tm_sec|cal.tm_min<<8|cal.tm_hour<<16|cal.tm_wday<<24|
+        (I64)cal.tm_mday<<32|(I64)(cal.tm_mon+1)<<40|
+        (I64)(cal.tm_year%100)<<48;
 }
 
-U0 IoIn(I64 port,U8 *data,I64 size)
-{//IN. A port nothing is at reads 0.
-  I64 v=0;
-  if ((port&~7)==0x1F0) {
-    if ((port&7)==7)
-      v=0x40|(ata_len!=0)<<3; //DRDY, and DRQ while sectors are left.
-    else if (!(port&7) && !ata_wr && ata_len>=size) {
-      memcpy(data,ata_ptr,size);
-      ata_ptr+=size;
-      ata_len-=size;
-      return;
-    }
-  } else
-    switch (port) {
-      case 0x60:
-	if (kbd_head!=kbd_tail) {
-	  v=kbd_q[kbd_head++&63];
-	  if (kbd_head!=kbd_tail)
-	    Irq(1);
-	}
-	break;
-      case 0x64:
-	v=0x1C|kbd_head!=kbd_tail;
-	break;
-      case 0x71:
-	v=Rtc(rtc_idx);
-	break;
-      case 0x3C9:
-	v=vga_dac[vga_rd];
-	vga_rd=(vga_rd+1)%768;
-    }
-  memcpy(data,&v,size);
+#include "../Kernel/Rtc.HC"
+#include "../Kernel/Isa.HC"
+
+U0 KvmDebug(U8 ch)
+{
+  if (tst) write(1,&ch,1);
 }
 
-U0 IoOut(I64 port,U8 *data,I64 size)
-{//OUT.
-  I64 v=0;
-  memcpy(&v,data,size);
-  if ((port&~7)==0x1F0) {
-    if ((port&7)==7)
-      AtaCmd(v);
-    else if (port&7)
-      ata_reg[port&7]=ata_reg[port&7]<<8|v&0xFF;
-    else if (ata_wr && ata_len>=size) {
-      memcpy(ata_ptr,data,size);
-      ata_ptr+=size;
-      ata_len-=size;
-    }
-    return;
-  }
-  v&=0xFF;
-  switch (port) {
-    case 0xE9: //The debug port, the play check's output.
-      if (tst)
-	write(1,&v,1);
-      break;
-    case 0x60: //The byte after 0xF3 is the repeat's rate and delay.
-      if (kbd_cmd==0xF3)
-	kbd_type=v&0x7F;
-      kbd_cmd=v;
-      break;
-    case 0x70:
-      rtc_idx=v&0x7F;
-      break;
-    case 0x92:
-      if (v&1)
-	Rst();
-      break;
-    case 0x3C4:
-      vga_idx=v;
-      break;
-    case 0x3C5:
-      if (vga_idx==2 && v==1) //Map mask: the first plane of a frame.
-	ScrnGet();
-      break;
-    case 0x3C7:
-      vga_rd=v*3;
-      break;
-    case 0x3C8:
-      vga_wr=v*3;
-      break;
-    case 0x3C9:
-      vga_dac[vga_wr]=v&63;
-      vga_wr=(vga_wr+1)%768;
-      if (!(vga_wr%3) && 0<vga_wr && vga_wr<=48)
-	PalSet(vga_wr/3-1);
-  }
+#define Floor(x) ((I64)(x)) //The speaker phase is nonnegative.
+#define KvmReset Rst
+U0 KvmPresent();
+#include "KvmDevices.HC"
+
+U0 KvmPresent()
+{
+  U64 one=1;
+  if (KvmVideo(scrn)) write(scrn_evt,&one,8);
+  if (tst_frame) FrameWrite();
 }
 
 U0 *CoreTask(U0 *arg)
@@ -760,18 +505,18 @@ U0 *CoreTask(U0 *arg)
     if (run->exit_reason==KVM_EXIT_IO) {
       data=(U8 *)run+run->io.data_offset;
       for (n=run->io.count;n--;data+=run->io.size)
-	if (run->io.direction==KVM_EXIT_IO_OUT)
-	  IoOut(run->io.port,data,run->io.size);
-	else
-	  IoIn(run->io.port,data,run->io.size);
+	if (run->io.direction==KVM_EXIT_IO_OUT) {
+	  v=0;memcpy(&v,data,run->io.size);
+	  KvmPortOut(run->io.port,v,run->io.size);
+	} else {
+	  v=KvmPortIn(run->io.port,run->io.size);
+	  memcpy(data,&v,run->io.size);
+	}
     } else if (run->exit_reason==KVM_EXIT_MMIO) {
-      v=0;
-      if (run->mmio.phys_addr==0xFED000F0)
-	v=Hpet();
-      else if (run->mmio.phys_addr==0xFED000F4)
-	v=Hpet()>>32;
-      if (!run->mmio.is_write)
-	memcpy(run->mmio.data,&v,8);
+      if (!run->mmio.is_write) {
+	v=KvmMmioRead(run->mmio.phys_addr);
+	memcpy(run->mmio.data,&v,run->mmio.len);
+      }
     } else if (run->exit_reason==KVM_EXIT_SHUTDOWN)
       Rst();
     else if (run->exit_reason!=KVM_EXIT_INTR) {
@@ -788,26 +533,14 @@ U0 *SndTask(U0 *)
   snd_pcm_t *pcm;
   struct kvm_pit_state2 pit;
   U8 smp[SND_RATE/200];
-  F64 phase=0;
-  U64 i;
   if (snd_pcm_open(&pcm,"default",SND_PCM_STREAM_PLAYBACK,0)<0 ||
 	snd_pcm_set_params(pcm,SND_PCM_FORMAT_U8,SND_PCM_ACCESS_RW_INTERLEAVED,
 	1,SND_RATE,1,20000)<0)
     return NULL;
   while (TRUE) {
     ioctl(vm,KVM_GET_PIT2,&pit);
-    for (i=0;i<sizeof(smp);i++) {
-      smp[i]=128;
-      if (pit.channels[2].gate && pit.channels[2].count &&
-	    pit.flags&KVM_PIT_FLAGS_SPEAKER_DATA_ON) {
-	phase+=(F64)PIT_FREQ/pit.channels[2].count/SND_RATE;
-	phase-=(I64)phase;
-	if (phase<0.5)
-	  smp[i]+=SND_VOL;
-	else
-	  smp[i]-=SND_VOL;
-      }
-    }
+    KvmSpeaker(smp,sizeof(smp),pit.channels[2].count,
+	  pit.channels[2].gate && pit.flags&KVM_PIT_FLAGS_SPEAKER_DATA_ON);
     if (snd_pcm_writei(pcm,smp,sizeof(smp))<0)
       snd_pcm_prepare(pcm);
   }
@@ -978,8 +711,10 @@ int main(int,char **argv)
   for (blk=regs;(blk=strstr(blk,"CPU#")) && n<CORES_NUM;blk++)
     CoreNew(n++,blk,id);
   scrn_evt=eventfd(0,EFD_CLOEXEC);
-  SymInit(Reg(regs,"FS =",1));
-  PalInit();
+  if (!KvmDevicesInit(Reg(regs,"FS =",1))) {
+    fprintf(stderr,"HEMU: missing TempleOS device symbols\n");
+    return 1;
+  }
   addr.sun_family=AF_UNIX;
   snprintf(addr.sun_path,sizeof(addr.sun_path),"%s/%s",
 	getenv("XDG_RUNTIME_DIR"),getenv("WAYLAND_DISPLAY"));

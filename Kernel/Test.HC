@@ -1,5 +1,11 @@
 #include "Cpu"
 
+U0 Load(U8 *p,I64 size,U64 addr)
+{
+  MemCpy(mem+addr,p,size);
+  rip=addr;
+}
+
 I64 g_pass, g_fail, g_total;
 U0 Go(I64 maxi)
 {//HLT spends a time budget without executing x86 instructions.
@@ -29,8 +35,18 @@ U0 CheckGE(U8 *name, I64 got, I64 minv)
   else { g_fail++; "  FAIL %s: got %d want >=%d\n", name, got, minv; }
 }
 
+U0 CheckSignPair(U32 code,U64 value,U64 high)
+{//Opcode 99 writes just DX, EDX or RDX and preserves flags.
+  Reset;
+  reg[0]=value;reg[2]=0x123456789ABCDEF0;rfl=0xAD7;
+  rip=0x1000;WrMem(rip,4,code);
+  Go(8);
+  Check("CWD/CDQ/CQO",reg[0]==value && reg[2]==high && rfl==0xAD7,TRUE);
+}
+
 U8 prog_sum[19]  = {0x48,0x31,0xC0, 0x48,0xC7,0xC1,0x40,0x42,0x0F,0x00, 0x48,0x01,0xC8, 0x48,0xFF,0xC9, 0x75,0xF8, 0xF4};
 U8 prog_movsb[3] = {0xF3,0xA4,0xF4};
+U8 prog_movsw[4] = {0xF3,0x66,0xA5,0xF4};
 U8 prog_shl[9]   = {0xB8,0x01,0x00,0x00,0x00, 0xC1,0xE0,0x0A, 0xF4};
 U8 prog_mul[18]  = {0x48,0xC7,0xC0,0xA0,0x86,0x01,0x00, 0x48,0xC7,0xC1,0xA0,0x86,0x01,0x00, 0x48,0xF7,0xE1, 0xF4};
 U8 prog_div[21]  = {0x48,0xC7,0xC0,0x40,0x42,0x0F,0x00, 0x48,0x31,0xD2, 0x48,0xC7,0xC1,0x07,0x00,0x00,0x00, 0x48,0xF7,0xF1, 0xF4};
@@ -81,6 +97,15 @@ U0 Main()
   Load(prog_movsb, 3, 0x1000); Go(1000);
   Check("rep movsb[0]", mem[0x3000], 0x11); Check("rep movsb[4]", mem[0x3004], 0x55);
 
+  Reset;
+  WrMem(0x2000,8,0x0807060504030201);
+  reg[6]=0x2000;reg[7]=0x2001;reg[1]=3;
+  Load(prog_movsw,4,0x1000);Go(1000);
+  Check("overlapping rep movsw",RdMem(0x2000,8),0x0806040402020101);
+  Check("rep movsw RSI",reg[6],0x2006);
+  Check("rep movsw RDI",reg[7],0x2007);
+  Check("rep movsw RCX",reg[1],0);
+
   Reset(); Load(prog_shl, 9, 0x1000);   Go(1000); Check("shl 1<<10", reg[0], 1024);
   Reset(); Load(prog_mul, 18, 0x1000);  Go(1000); Check("mul lo", reg[0], 10000000000); Check("mul hi", reg[2], 0);
   Reset(); Load(prog_div, 21, 0x1000);  Go(1000); Check("div quot", reg[0], 142857); Check("div rem", reg[2], 1);
@@ -90,6 +115,14 @@ U0 Main()
 
   Reset(); Load(prog_imul2, 19, 0x1000);  Go(1000); Check("imul r,r", reg[0], 42);
   Reset(); Load(prog_movsxd, 9, 0x1000);  Go(1000); Check("movsxd", reg[0], -1);
+  CheckSignPair(0xF49966,0x800000007FFF8000,0x123456789ABCFFFF);
+  CheckSignPair(0xF49966,0x7FFFFFFF80007FFF,0x123456789ABC0000);
+  CheckSignPair(0xF499,0x800000007FFF8000,0);
+  CheckSignPair(0xF499,0x7FFFFFFF80007FFF,0xFFFFFFFF);
+  CheckSignPair(0xF49948,0x800000007FFF8000,-1);
+  CheckSignPair(0xF49948,0x7FFFFFFF80007FFF,0);
+  CheckSignPair(0xF4994866,0x800000007FFF8000,-1);
+  CheckSignPair(0xF4994866,0x7FFFFFFF80007FFF,0);
   Reset(); Load(prog_cmov, 22, 0x1000);   Go(1000); Check("cmovl", reg[0], 9);
   Reset(); Load(prog_rol, 12, 0x1000);    Go(1000); Check("rol", reg[0], 16);
   Reset(); Load(prog_adc, 23, 0x1000);    Go(1000); Check("adc carry", reg[2], 1); Check("adc wrap", reg[0], 0);

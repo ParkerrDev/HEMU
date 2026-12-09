@@ -1,196 +1,139 @@
 class CJitSegment
 {
-  I64 start,at;
-  CWasmBuf exit;
+  I64 start,at,guard;
 };
 
 CJitSegment jit_segments[8];
 I64 jit_segment_cnt;
-CWasmBuf jit_guard,jit_exit,jit_entry;
 
-Bool JitForwardBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
+U0 JitBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
 {
-  CJitFlags pending;
+  CJitDecode *d=&jit_decode;
   CJitSegment *segment;
-  if (jit_decode.top_at>=0 || target<=fall || jit_segment_cnt>=8)
-    return FALSE;
-  jit_decode.side_exit=TRUE;JitPendingCond(f,cc);
-  JitCopy(&pending,&jit_flags,sizeof(CJitFlags));
-  WasmIf(f);JitMaterialize(f);
-  WasmI32(f,jit_rip_addr);WasmI64(f,target);WasmSt64(f);
-  JitWriteBack(f);WasmI32(f,jit_decode.n+1);WasmByte(f,W_RETURN);
-  WasmByte(f,W_END);JitCopy(&jit_flags,&pending,sizeof(CJitFlags));
-  segment=&jit_segments[jit_segment_cnt++];
-  segment->start=fall;segment->at=f->cnt;
-  segment->exit.cnt=0;segment->exit.overflow=FALSE;
-  JitMaterialize(&segment->exit);
-  JitCopy(&jit_flags,&pending,sizeof(CJitFlags));
-  WasmI32(&segment->exit,jit_rip_addr);WasmI64(&segment->exit,fall);
-  WasmSt64(&segment->exit);JitWriteBack(&segment->exit);
-  WasmI64(&segment->exit,jit_decode.rip);WasmArg(&segment->exit,W_CALL,2);
-  WasmI32(&segment->exit,jit_decode.n+1);WasmByte(&segment->exit,W_RETURN);
-  return TRUE;
+  if (d->top_at<0 && target>fall) {
+    if (!d->no_top_loop && !d->no_loop && d->n==1 && d->compare_head) {
+      JitMaterialize(f);JitCond(f,cc);WasmArg(f,W_IF,0x40);
+      d->top_at=f->cnt;d->top_target=target;d->top_count=d->n+1;
+      WasmByte(f,W_END);
+      return;
+    }
+    if (jit_segment_cnt<8) {
+      d->side_exit=TRUE;JitPendingCond(f,cc);
+      WasmArg(f,W_IF,0x40);JitExit(f,target,d->n+1);
+      segment=&jit_segments[jit_segment_cnt++];
+      segment->start=fall;segment->at=f->cnt;
+      JitExit(f,fall,d->n+1,TRUE); //Insert the fall-through guard at JitFinish.
+      return;
+    }
+  }
+  if (target==d->rip && !d->no_loop) {
+    d->lazy_loop=!d->flags_read && !d->side_exit &&
+          JitFlagFind(0x40) && (cc==4 || cc==5);
+    if (!d->lazy_loop) JitMaterialize(f);
+    d->loop_cc=cc;d->loop_fall=fall;
+  } else {
+    JitMaterialize(f);WasmI64(f,target);WasmI64(f,fall);JitCond(f,cc);WasmByte(f,W_SELECT);
+  }
+  d->term=TRUE;
 }
 
-Bool JitTopBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
+U0 JitCodeGuard(CWasmBuf *f,I64 rip,I64 end)
 {
-  if (jit_decode.no_top_loop || jit_decode.no_loop ||
-	jit_decode.top_at>=0 || jit_decode.n!=1 ||
-	!jit_decode.compare_head || target<=fall)
-    return FALSE;
-  JitMaterialize(f);JitCond(f,cc);WasmIf(f);
-  jit_decode.top_at=f->cnt;jit_decode.top_target=target;
-  jit_decode.top_count=jit_decode.n+1;WasmByte(f,W_END);
-  return TRUE;
-}
-
-U0 JitCodeGuard(CWasmBuf *f,I64 rip,U8 *bytes,I64 len,CWasmBuf *miss)
-{
-  I64 i=0;
+  U8 *bytes=jit_code+rip-jit_decode.rip;
+  I64 i=0,align=3,size,len=end-rip;
+  U64 word;
   WasmArg(f,W_BLOCK,0x40);WasmArg(f,W_BLOCK,0x40);
-  while (i+8<=len) {
-    WasmI32(f,jit_gbase+rip+i);WasmMem(f,W_I64_LOAD,0,0);
-    WasmI64(f,*(bytes+i)(I64 *));WasmByte(f,W_I64_NE);
-    WasmArg(f,W_BR_IF,0);i+=8;
-  }
-  if (i+4<=len) {
-    WasmI32(f,jit_gbase+rip+i);WasmMem(f,W_I32_LOAD,0,0);
-    WasmI32(f,*(bytes+i)(I32 *));WasmByte(f,W_I32_NE);
-    WasmArg(f,W_BR_IF,0);i+=4;
-  }
-  if (i+2<=len) {
-    WasmI32(f,jit_gbase+rip+i);WasmMem(f,W_I32_LOAD16_U,0,0);
-    WasmI32(f,*(bytes+i)(U16 *));WasmByte(f,W_I32_NE);
-    WasmArg(f,W_BR_IF,0);i+=2;
-  }
-  if (i<len) {
-    WasmI32(f,jit_gbase+rip+i);WasmMem(f,W_I32_LOAD8_U,0,0);
-    WasmI32(f,bytes[i]);WasmByte(f,W_I32_NE);WasmArg(f,W_BR_IF,0);
+  if (0<len<8) align=Bsr(len);
+  size=1<<align;
+  while (i<len) {
+    if (i+size>len) i=len-size; //Overlap the last word. Never read past the code.
+    word=*(bytes+i)(U64 *)&0xFFFFFFFFFFFFFFFF>>(64-size*8);
+    WasmI32(f,jit_host.gbase+rip+i);WasmMem(f,jit_load[align],0,0);
+    WasmImmOp(f,W_I64_NE,word);WasmArg(f,W_BR_IF,0);
+    i+=size;
   }
   WasmArg(f,W_BR,1);WasmByte(f,W_END);
-  WasmCopy(f,miss->data,miss->cnt);WasmByte(f,W_END);
-  if (miss->overflow) f->overflow=TRUE;
-}
-
-Bool JitIntegerLoopOp(I64 op,Bool two,I64 ext)
-{
-  if (two)
-    return 0x40<=op<=0x4F || 0x80<=op<=0x9F || op==0xB6 ||
-	  op==0xB7 || op==0xBE || op==0xBF;
-  if (op<0x40 || 0x70<=op<=0x7F || 0xB0<=op<=0xBF) return TRUE;
-  if (op==0xFE || op==0xFF) return ext<=1;
-  if (op==0xF6 || op==0xF7) return ext<=5;
-  switch (op) {
-    case 0x63: case 0x69: case 0x6B: case 0x80: case 0x81:
-    case 0x83: case 0x84: case 0x85: case 0x88: case 0x89:
-    case 0x8A: case 0x8B: case 0x8D: case 0x90: case 0x98:
-    case 0x99: case 0xA8: case 0xA9: case 0xC0: case 0xC1:
-    case 0xC6: case 0xC7: case 0xD0: case 0xD1: case 0xE9:
-    case 0xEB:
-      return TRUE;
-  }
-  return FALSE;
 }
 
 U0 JitCount(CWasmBuf *f,I64 prefix=0)
 {
-  WasmArg(f,W_LOCAL_GET,4);WasmI64(f,jit_decode.n);
-  WasmByte(f,W_I64_MUL);
-  if (prefix) {
-    WasmI64(f,prefix);WasmByte(f,W_I64_ADD);
-  }
-  WasmByte(f,W_I32_WRAP_I64);
+  WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_MUL,jit_decode.n);
+  if (prefix) WasmImmOp(f,W_I64_ADD,prefix);
 }
 
 U0 JitAnother(CWasmBuf *f)
 {
-  WasmArg(f,W_LOCAL_GET,4);WasmI64(f,1024);WasmByte(f,W_I64_LT_U);
-  WasmArg(f,W_LOCAL_GET,4);WasmI64(f,1);WasmByte(f,W_I64_ADD);
-  WasmI64(f,jit_decode.n);WasmByte(f,W_I64_MUL);
-  WasmArg(f,W_GLOBAL_GET,0);WasmByte(f,W_I64_LE_U);
+  WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_LT_U,1024);
+  WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_ADD,1);
+  WasmImmOp(f,W_I64_MUL,jit_decode.n);
+  WasmArg(f,W_LOCAL_GET,jit_local_next-1);WasmByte(f,W_I64_LE_U);
   WasmByte(f,W_I32_AND);
 }
 
 U0 JitLoopRip(CWasmBuf *f)
 {
-  WasmI32(f,jit_rip_addr);WasmI64(f,jit_decode.rip);
+  WasmI32(f,jit_host.rip_addr);WasmI64(f,jit_decode.rip);
   if (!jit_decode.top_loop) {
     WasmI64(f,jit_decode.loop_fall);JitCond(f,jit_decode.loop_cc);
     WasmByte(f,W_SELECT);
   }
-  WasmSt64(f);
+  WasmMem(f,W_I64_STORE);
 }
 
 U0 JitFinish(CWasmBuf *f)
 {
-  I64 k,end,span=jit_decode.i-jit_code_start;
+  I64 k,entry_end;
   CJitSegment *segment;
-  CWasmBuf *g=&jit_guard,*exit=&jit_exit,*entry=&jit_entry;
-  for (k=jit_segment_cnt-1;k>0;k--) {
-    segment=&jit_segments[k];end=jit_decode.i-jit_gbase;
-    if (k+1<jit_segment_cnt) end=jit_segments[k+1].start;
-    g->cnt=0;g->overflow=FALSE;
-    JitCodeGuard(g,segment->start,jit_code+segment->start-jit_decode.rip,
-	  end-segment->start,&segment->exit);
-    WasmInsert(f,segment->at,g->data,g->cnt);
-  }
-  if (jit_decode.top_loop) {
-    exit->cnt=0;exit->overflow=FALSE;
-    WasmI32(exit,jit_rip_addr);WasmI64(exit,jit_decode.top_target);
-    WasmSt64(exit);JitWriteBack(exit);
-    JitCount(exit,jit_decode.top_count);WasmByte(exit,W_RETURN);
-    WasmInsert(f,jit_decode.top_at,exit->data,exit->cnt);
-  }
-  if (jit_decode.top_loop || jit_decode.loop_cc>=0) {
-    g->cnt=0;WasmArg(g,W_LOOP,0x40);WasmInsert(f,0,g->data,g->cnt);
-    WasmArg(f,W_LOCAL_GET,4);WasmI64(f,1);WasmByte(f,W_I64_ADD);
+  Bool loop=jit_decode.top_loop || jit_decode.loop_cc>=0;
+  if (loop) {
+    jit_local_next++; //Keep the budget while local zero holds arithmetic operands.
+    WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_ADD,1);
     WasmArg(f,W_LOCAL_SET,4);
-    exit->cnt=0;exit->overflow=FALSE;
-    JitLoopRip(exit);JitWriteBack(exit);
-    WasmI64(exit,jit_decode.rip);WasmArg(exit,W_CALL,2);
-    JitCount(exit);WasmByte(exit,W_RETURN);
-    JitCodeGuard(f,jit_decode.rip,jit_code,span,exit);
+    JitCodeGuard(f,jit_decode.rip,jit_decode.i);
+    if (jit_decode.lazy_loop) JitWriteFlags(f);
+    JitLoopRip(f);JitCacheRegs(f);
+    WasmI64(f,jit_decode.rip);WasmArg(f,W_CALL,JIT_CALL_CodeChanged);
+    JitCount(f);WasmByte(f,W_RETURN);WasmByte(f,W_END);
     JitAnother(f);
     if (!jit_decode.top_loop) {
-      JitCond(f,jit_decode.loop_cc);WasmByte(f,W_I32_AND);
+      if (jit_decode.lazy_loop) JitPendingCond(f,jit_decode.loop_cc);
+      else JitCond(f,jit_decode.loop_cc);
+      WasmByte(f,W_I32_AND);
     }
     WasmArg(f,W_BR_IF,0);WasmByte(f,W_END);
-    JitLoopRip(f);JitWriteBack(f);JitCount(f);
+    if (jit_decode.lazy_loop) JitMaterialize(f);
+    JitLoopRip(f);JitCacheRegs(f);JitCount(f);
   } else {
     if (jit_decode.term) {
-      WasmArg(f,W_LOCAL_SET,3);WasmI32(f,jit_rip_addr);
-      WasmArg(f,W_LOCAL_GET,3);WasmSt64(f);
+      WasmArg(f,W_LOCAL_SET,3);WasmI32(f,jit_host.rip_addr);
+      WasmArg(f,W_LOCAL_GET,3);WasmMem(f,W_I64_STORE);
     } else {
-      JitMaterialize(f);WasmI32(f,jit_rip_addr);
-      WasmI64(f,jit_decode.i-jit_gbase);WasmSt64(f);
+      JitMaterialize(f);WasmI32(f,jit_host.rip_addr);
+      WasmI64(f,jit_decode.i);WasmMem(f,W_I64_STORE);
     }
-    JitWriteBack(f);end=jit_decode.n;
-    if (jit_decode.if_break) end|=1<<30;
-    WasmI32(f,end);
+    JitCacheRegs(f);WasmI64(f,jit_decode.n|jit_decode.if_break<<30);
   }
-  entry->cnt=0;entry->overflow=FALSE;
-  for (k=0;k<16;k++)
-    if (jit_reg_used&1<<k) {
-      WasmI32(entry,jit_reg+k*8);WasmLd64(entry);
-      WasmArg(entry,W_LOCAL_SET,JIT_RC+k);
+  //The module interleaves these entry guards with the original body slices.
+  for (k=0;k<jit_segment_cnt;k++) {
+    segment=&jit_segments[k];
+    entry_end=jit_decode.i;
+    if (k+1<jit_segment_cnt) entry_end=segment[1].start;
+    segment->guard=f->cnt;JitCodeGuard(f,segment->start,entry_end);
+    if (!k) {
+      WasmI64(f,jit_decode.rip);WasmArg(f,W_CALL,JIT_CALL_CodeChanged);
+      WasmI64(f,0);WasmByte(f,W_RETURN);WasmByte(f,W_END);
+      JitCacheRegs(f,TRUE);
+      if (loop) {
+        WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_SET,jit_local_next-1);
+        WasmArg(f,W_LOOP,0x40);
+      }
     }
-  if (jit_x87) {
-    WasmI32(entry,jit_fsp);WasmLd64(entry);
-    WasmArg(entry,W_LOCAL_SET,JIT_FSP_LOCAL);
-    if (jit_fcache)
-      for (k=0;k<8;k++)
-	if (jit_fused&1<<k) {
-	  JitFAddr(entry,k);WasmMem(entry,W_F64_LOAD);
-	  WasmArg(entry,W_LOCAL_SET,JIT_FPC+k);
-	}
   }
-  WasmInsert(f,0,entry->data,entry->cnt);
-  g->cnt=0;exit->cnt=0;
-  WasmI64(exit,jit_decode.rip);WasmArg(exit,W_CALL,2);
-  WasmI32(exit,0);WasmByte(exit,W_RETURN);
-  if (jit_segment_cnt>1) span=jit_segments[1].start-jit_decode.rip;
-  JitCodeGuard(g,jit_decode.rip,jit_code,span,exit);
-  WasmInsert(f,0,g->data,g->cnt);
-  if (g->overflow || exit->overflow || entry->overflow ||
-	jit_part_buf.overflow) f->overflow=TRUE;
+  if (jit_decode.top_loop) {
+    segment=&jit_segments[jit_segment_cnt++];
+    segment->at=jit_decode.top_at;segment->guard=f->cnt;
+    WasmI32(f,jit_host.rip_addr);WasmI64(f,jit_decode.top_target);
+    WasmMem(f,W_I64_STORE);JitCacheRegs(f);
+    JitCount(f,jit_decode.top_count);WasmByte(f,W_RETURN);
+  }
 }

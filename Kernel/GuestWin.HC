@@ -383,6 +383,14 @@ public I64 WebWinFind(CTask *task)
   return -1;
 }
 
+U0 WebWinPlace(CTask *task,I64 x,I64 y,I64 cols,I64 rows)
+{//Character coordinates leave room for the native border.
+  x=ClampI64(x,1,TEXT_COLS-1-cols);
+  y=ClampI64(y,1,TEXT_ROWS-1-rows);
+  WinHorz(x,x+cols-1,task);
+  WinVert(y,y+rows-1,task);
+}
+
 public I64 WebWinDetach(CTask *task,I64 task_num)
 {
   I64 i=WebWinFind(task);
@@ -418,12 +426,8 @@ public I64 WebWinDetach(CTask *task,I64 task_num)
   if (doc=DocBorder(task))
     LBts(&doc->flags,DOCf_DO_FULL_REFRESH);
   w->detached=1;
-  WinHorz(ClampI64(task->win_left,1,TEXT_COLS-1-task->win_width),
-	ClampI64(task->win_left,1,TEXT_COLS-1-task->win_width)+
-	task->win_width-1,task);
-  WinVert(ClampI64(task->win_top,1,TEXT_ROWS-1-task->win_height),
-	ClampI64(task->win_top,1,TEXT_ROWS-1-task->win_height)+
-	task->win_height-1,task);
+  WebWinPlace(task,task->win_left,task->win_top,task->win_width,
+	task->win_height);
   LBtr(&task->display_flags,DISPLAYf_SHOW);
   WinZBufUpdate;
   return i;
@@ -432,18 +436,13 @@ public I64 WebWinDetach(CTask *task,I64 task_num)
 public Bool WebWinAttach(I64 slot,I64 x,I64 y)
 {
   CWebWin *w;
-  I64 cols,rows;
   if (!(0<=slot<WEB_WINS_NUM))
     return FALSE;
   w=&web_wins[slot];
   if (!WebWinValid(w))
     return FALSE;
-  cols=w->task->win_width;
-  rows=w->task->win_height;
-  x=ClampI64(x/FONT_WIDTH+1,1,TEXT_COLS-1-cols);
-  y=ClampI64(y/FONT_HEIGHT+1,1,TEXT_ROWS-1-rows);
-  WinHorz(x,x+cols-1,w->task);
-  WinVert(y,y+rows-1,w->task);
+  WebWinPlace(w->task,x/FONT_WIDTH+1,y/FONT_HEIGHT+1,w->task->win_width,
+	w->task->win_height);
   w->detached=0;
   if (web_win_input==slot)
     web_win_input=-1;
@@ -595,12 +594,12 @@ I64 WebGuiHit(CWebWin *w,I64 x,I64 y,I64 after=-1,I64 kind=4)
   return id;
 }
 
-CWebGuiCmd *WebGuiInput(CWebWin *w,I64 id)
+CWebGuiCmd *WebGuiCmdFind(CWebWin *w,I64 id,I64 kind,I64 alt=-1)
 {
   CWebGuiCmd *c;
   U8 *end,*payload;
   I64 i,cnt;
-  if (!w->gui)
+  if (!w->gui || !(24<=*w->gui(U32 *)<=0x100000))
     return NULL;
   end=w->gui+*w->gui(U32 *);
   cnt=w->gui(U32 *)[1];
@@ -609,7 +608,7 @@ CWebGuiCmd *WebGuiInput(CWebWin *w,I64 id)
     payload=c(U8 *)+sizeof(CWebGuiCmd);
     if (c->size<0 || payload+c->size>end)
       break;
-    if ((c->kind==7 || c->kind==8) && c->id==id)
+    if (c->id==id && (c->kind==kind || alt>=0 && c->kind==alt))
       return c;
     c=payload+c->size;
   }
@@ -620,7 +619,7 @@ U0 WebWinAction(I64 slot,I64 id,I64 kind=0,I64 x=0,I64 y=0,
 	I64 arg1=0,I64 arg2=0,U8 *value=NULL)
 {
   CWebWin *w=&web_wins[slot];
-  I64 flags;
+  I64 flags,i,*action;
 wa_wait:
   while (web_action_head-web_action_tail>=64 && web_win_enabled)
     Sleep(1);
@@ -631,20 +630,22 @@ wa_wait:
     goto wa_wait;
   }
   if (web_win_enabled) {
-    Free(web_action_text[web_action_head%64]);
-    web_action_text[web_action_head%64]=NULL;
+    i=web_action_head%64;
+    action=&web_actions[i*8];
+    Free(web_action_text[i]);
+    web_action_text[i]=NULL;
     if (value) {
-      arg1=web_action_text[web_action_head%64]=StrNew(value,adam_task);
+      arg1=web_action_text[i]=StrNew(value,adam_task);
       arg2=StrLen(value);
     }
-    web_actions[web_action_head%64*8]=slot;
-    web_actions[web_action_head%64*8+1]=w->task_num;
-    web_actions[web_action_head%64*8+2]=id;
-    web_actions[web_action_head%64*8+3]=kind;
-    web_actions[web_action_head%64*8+4]=x;
-    web_actions[web_action_head%64*8+5]=y;
-    web_actions[web_action_head%64*8+6]=arg1;
-    web_actions[web_action_head%64*8+7]=arg2;
+    action[0]=slot;
+    action[1]=w->task_num;
+    action[2]=id;
+    action[3]=kind;
+    action[4]=x;
+    action[5]=y;
+    action[6]=arg1;
+    action[7]=arg2;
     web_action_head++;
   }
   SetRFlags(flags);
@@ -680,7 +681,7 @@ public Bool WebGuiCapture(I64 slot,I64 id,Bool on)
     WebGuiRelease(w);
     return TRUE;
   }
-  c=WebGuiInput(w,id);
+  c=WebGuiCmdFind(w,id,7,8);
   if (!web_win_enabled || !WebGuiCanvas(w,c))
     return FALSE;
   WebWinFocus(slot);
@@ -708,7 +709,7 @@ U0 WebGuiMotion(I64 slot)
   I64 x,y;
   if (!w->gui_capture)
     return;
-  c=WebGuiInput(w,w->gui_capture);
+  c=WebGuiCmdFind(w,w->gui_capture,7,8);
   if (!web_win_enabled || w->task!=sys_focus_task ||
       w->gui_focus!=w->gui_capture || !WebGuiCanvas(w,c)) {
     WebGuiRelease(w);
@@ -721,27 +722,6 @@ U0 WebGuiMotion(I64 slot)
   MsSet(w->gui_center_x,w->gui_center_y);
   if (x || y)
     WebWinAction(slot,w->gui_capture,12,x,y,c->width,c->height);
-}
-
-CWebGuiCmd *WebGuiCmdFind(CWebWin *w,I64 id,I64 kind)
-{
-  CWebGuiCmd *c;
-  U8 *end,*payload;
-  I64 i,cnt;
-  if (!w->gui || !(24<=*w->gui(U32 *)<=0x100000))
-    return NULL;
-  end=w->gui+*w->gui(U32 *);
-  cnt=w->gui(U32 *)[1];
-  c=w->gui+24;
-  for (i=0;i<cnt && c(U8 *)+sizeof(CWebGuiCmd)<=end;i++) {
-    payload=c(U8 *)+sizeof(CWebGuiCmd);
-    if (c->size<0 || payload+c->size>end)
-      break;
-    if (c->kind==kind && c->id==id)
-      return c;
-    c=payload+c->size;
-  }
-  return NULL;
 }
 
 CWebGuiCmd *WebGuiFieldCmd(CWebWin *w,I64 id)
@@ -833,6 +813,14 @@ U0 WebGuiDocDel(CWebWin *w)
   Free(value);
 }
 
+U0 WebGuiDocText(CDoc *doc,U8 *value)
+{
+  doc->flags|=DOCF_PLAIN_TEXT|DOCF_ALLOW_UNDO|DOCF_NO_SCROLL_BARS|
+	DOCF_DONT_SWAP_OUT;
+  DocPrint(doc,"%s",value);
+  DocBottom(doc);
+}
+
 U0 WebGuiDocSync(CWebWin *w)
 {//Only a new host epoch replaces native edits; scene echoes never do.
   CWebGuiCmd *c;
@@ -854,10 +842,7 @@ U0 WebGuiDocSync(CWebWin *w)
     st=c(U8 *)+sizeof(CWebGuiCmd);
     st+=StrLen(st)+1;
     DocRst(doc,TRUE);
-    doc->flags|=DOCF_PLAIN_TEXT|DOCF_ALLOW_UNDO|
-	  DOCF_NO_SCROLL_BARS|DOCF_DONT_SWAP_OUT;
-    DocPrint(doc,"%s",st);
-    DocBottom(doc);
+    WebGuiDocText(doc,st);
     Free(w->gui_value);
     w->gui_value=StrNew(st,adam_task);
     w->gui_epoch=c->height;
@@ -986,7 +971,7 @@ U0 WebGuiDocMouse(CWebWin *w,I64 x,I64 y,Bool select=FALSE)
 
 U8 *WebGuiChoice(U8 *st)
 {
-  U8 *value=st+StrLen(st)+1,*res=NULL;
+  U8 *value=st+StrLen(st)+1,buf[32];
   CDoc *doc=DocNew;
   I64 i=0,n;
   StrCpy(Fs->task_title,st);
@@ -1002,14 +987,9 @@ U8 *WebGuiChoice(U8 *st)
   }
   n=PopUpMenu(doc);
   DocDel(doc);
-  if (n!=DOCM_CANCEL)
-    res=MStrPrint("%d",n);
-  if (res) {
-    st=StrNew(res,Fs->parent_task);
-    Free(res);
-    return st;
-  }
-  return NULL;
+  if (n==DOCM_CANCEL) return NULL;
+  StrPrint(buf,"%d",n);
+  return StrNew(buf,Fs->parent_task);
 }
 
 Bool WebGuiEdit(I64 slot,I64 id)
@@ -1045,16 +1025,13 @@ Bool WebGuiEdit(I64 slot,I64 id)
     w->gui_view=CAlloc(sizeof(CTask),adam_task);
     w->gui_doc=DocNew(,adam_task);
     w->gui_doc->win_task=w->gui_view;
-    w->gui_doc->flags|=DOCF_PLAIN_TEXT|DOCF_ALLOW_UNDO|
-	  DOCF_NO_SCROLL_BARS|DOCF_DONT_SWAP_OUT;
     w->gui_value=StrNew(value,adam_task);
     if (!WebGuiDocView(w)) {
       WebGuiDocDel(w);
       Free(st);
       return TRUE;
     }
-    DocPrint(w->gui_doc,"%s",value);
-    DocBottom(w->gui_doc);
+    WebGuiDocText(w->gui_doc,value);
   }
   Free(st);
   return TRUE;
@@ -1102,10 +1079,7 @@ Bool WebGuiDocKey(I64 slot,I64 ch,I64 sc)
   if (StrLen(value)>w->gui_limit && StrLen(value)>StrLen(old) ||
 	w->gui_kind==1 && StrOcc(value,'\n')) {
     DocRst(doc,TRUE);
-    doc->flags|=DOCF_PLAIN_TEXT|DOCF_ALLOW_UNDO|
-	  DOCF_NO_SCROLL_BARS|DOCF_DONT_SWAP_OUT;
-    DocPrint(doc,"%s",old);
-    DocBottom(doc);
+    WebGuiDocText(doc,old);
   }
   Free(old);
   Free(value);
@@ -1176,11 +1150,11 @@ U0 WebWinTask(I64 slot)
       WebWinAction(slot,key_owner,11);
       key_owner=0;
     }
-    if (Fs==sys_focus_task && (input=WebGuiInput(w,w->gui_focus)) &&
+    if (Fs==sys_focus_task && (input=WebGuiCmdFind(w,w->gui_focus,7,8)) &&
 	input->kind==7)
       key_owner=w->gui_focus;
     if (w->gui && Fs==sys_focus_task && z!=ms.pos.z) {
-      scroll=WebGuiHit(w,ms.pos.x-Fs->pix_left,ms.pos.y-Fs->pix_top,-1,5);
+      scroll=WebGuiHit(w,x,y,-1,5);
       if (scroll) {
 	kind=1;
 	if (ms.pos.z>z)
@@ -1217,7 +1191,7 @@ U0 WebWinTask(I64 slot)
     }
     if (msg==MSG_KEY_DOWN && WebGuiDocKey(slot,arg1,arg2)) {
     } else if ((msg==MSG_KEY_DOWN || msg==MSG_KEY_UP) &&
-	(input=WebGuiInput(w,w->gui_focus)) &&
+	(input=WebGuiCmdFind(w,w->gui_focus,7,8)) &&
 	(input->kind==7 || arg1!='\t' && arg1!=CH_ESC &&
 	arg1!=CH_SHIFT_ESC && arg1!=CH_SPACE)) {
       kind=input->kind;
@@ -1289,12 +1263,8 @@ public I64 WebWinHostNew(U8 *title,I64 cols,I64 rows,I64 x,I64 y)
     return -1;
   task->draw_it=&WebGuiDraw;
   StrCpy(task->task_title,title);
-  cols=ClampI64(cols,12,TEXT_COLS-2);
-  rows=ClampI64(rows,4,TEXT_ROWS-2);
-  x=ClampI64(x/FONT_WIDTH+1,1,TEXT_COLS-1-cols);
-  y=ClampI64(y/FONT_HEIGHT+1,1,TEXT_ROWS-1-rows);
-  WinHorz(x,x+cols-1,task);
-  WinVert(y,y+rows-1,task);
+  WebWinPlace(task,x/FONT_WIDTH+1,y/FONT_HEIGHT+1,
+	ClampI64(cols,12,TEXT_COLS-2),ClampI64(rows,4,TEXT_ROWS-2));
   WinFocus(task);
   return i;
 }

@@ -1,80 +1,21 @@
 //Stopped native registers SHA-256:
 //efed1b9376b931f6c116c98c466c269e25368ff485d428136460f876185dae8b
-//Empty x87 slots have no live value; provenance retains their raw payloads.
+#include "SnapInit"
+
+U64 snap_regs[16]={
+  0x15F8BA28,0x11107440,0x0,0xAA8F,
+  0x15F86C40,0x11100EC8,0x100300,0x15F8C028,
+  0x11107438,0x117BA628,0x0,0x0,
+  0x0,0x1,0x1CED,0x0};
+
 U0 SetSnapRegs()
 {
   g_ncore=1;
-  g_cpu_st[0].f_reg[0]=0x15F8BA28;
-  g_cpu_st[0].f_reg[1]=0x11107440;
-  g_cpu_st[0].f_reg[2]=0x0;
-  g_cpu_st[0].f_reg[3]=0xAA8F;
-  g_cpu_st[0].f_reg[4]=0x15F86C40;
-  g_cpu_st[0].f_reg[5]=0x11100EC8;
-  g_cpu_st[0].f_reg[6]=0x100300;
-  g_cpu_st[0].f_reg[7]=0x15F8C028;
-  g_cpu_st[0].f_reg[8]=0x11107438;
-  g_cpu_st[0].f_reg[9]=0x117BA628;
-  g_cpu_st[0].f_reg[10]=0x0;
-  g_cpu_st[0].f_reg[11]=0x0;
-  g_cpu_st[0].f_reg[12]=0x0;
-  g_cpu_st[0].f_reg[13]=0x1;
-  g_cpu_st[0].f_reg[14]=0x1CED;
-  g_cpu_st[0].f_reg[15]=0x0;
-  g_cpu_st[0].f_rip=0xCC3A;
-  g_cpu_st[0].f_rfl=0x246;
-  g_cpu_st[0].f_halted=1;
-  g_cpu_st[0].f_msr_fsbase=0x15F8BA28;
-  g_cpu_st[0].f_msr_gsbase=0x15F8C028;
-  g_cpu_st[0].f_x87_cw=0x37F;
-  g_cpu_st[0].f_x87_sw=0x20;
-  g_cpu_st[0].f_fsp=0;
-  g_cpu_st[0].f_fpr[0]=0.0;
-  g_cpu_st[0].f_fpr[1]=0.0;
-  g_cpu_st[0].f_fpr[2]=0.0;
-  g_cpu_st[0].f_fpr[3]=0.0;
-  g_cpu_st[0].f_fpr[4]=0.0;
-  g_cpu_st[0].f_fpr[5]=0.0;
-  g_cpu_st[0].f_fpr[6]=0.0;
-  g_cpu_st[0].f_fpr[7]=0.0;
-  g_xmm_lo[0][0]=0x0;
-  g_xmm_hi[0][0]=0x0;
-  g_xmm_lo[0][1]=0x0;
-  g_xmm_hi[0][1]=0x0;
-  g_xmm_lo[0][2]=0x0;
-  g_xmm_hi[0][2]=0x0;
-  g_xmm_lo[0][3]=0x0;
-  g_xmm_hi[0][3]=0x0;
-  g_xmm_lo[0][4]=0x0;
-  g_xmm_hi[0][4]=0x0;
-  g_xmm_lo[0][5]=0x0;
-  g_xmm_hi[0][5]=0x0;
-  g_xmm_lo[0][6]=0x0;
-  g_xmm_hi[0][6]=0x0;
-  g_xmm_lo[0][7]=0x0;
-  g_xmm_hi[0][7]=0x0;
-  g_xmm_lo[0][8]=0x0;
-  g_xmm_hi[0][8]=0x0;
-  g_xmm_lo[0][9]=0x0;
-  g_xmm_hi[0][9]=0x0;
-  g_xmm_lo[0][10]=0x0;
-  g_xmm_hi[0][10]=0x0;
-  g_xmm_lo[0][11]=0x0;
-  g_xmm_hi[0][11]=0x0;
-  g_xmm_lo[0][12]=0x0;
-  g_xmm_hi[0][12]=0x0;
-  g_xmm_lo[0][13]=0x0;
-  g_xmm_hi[0][13]=0x0;
-  g_xmm_lo[0][14]=0x0;
-  g_xmm_hi[0][14]=0x0;
-  g_xmm_lo[0][15]=0x0;
-  g_xmm_hi[0][15]=0x0;
-  cr0=0x80000031; cr3=0x10B000; cr4=0xB0; msr_efer=0x500;
-  gdtr_base=0x8020; gdtr_limit=0x107F;
-  idtr_base=0x15E82C28; idtr_limit=0xFFF;
-  g_cs=0x40; g_ss=0x60; icount=0; g_badop=0;
-  pic1_base=0x20; pic2_base=0x28;
-  pic1_mask=0xF8; pic2_mask=0xEF;
-  pic1_irr=pic2_irr=pic1_isr=pic2_isr=0;
-  pit_reload=pit_div=pit_counter=1192;
-  tsc=irq_count=hpet_ctr=rtc_idx=0;
+  SnapCoreSet(0,snap_regs+0,0xCC3A,0x246,0x15F8BA28,0x15F8C028,
+	0x37F,0x20,0);
+  cr0=0x80000031;cr3=0x10B000;cr4=0xB0;msr_efer=0x500;
+  gdtr_base=0x8020;gdtr_limit=0x107F;
+  idtr_base=0x15E82C28;idtr_limit=0xFFF;
+  g_cs=0x40;g_ss=0x60;
+  SnapDevSet;
 }

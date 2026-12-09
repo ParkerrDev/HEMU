@@ -1,585 +1,340 @@
-U0 JitSign(CWasmBuf *f,I64 size)
-{
-  switch (size) {
-    case 1: WasmByte(f,W_I64_EXTEND8_S);break;
-    case 2: WasmByte(f,W_I64_EXTEND16_S);break;
-    case 4: WasmByte(f,W_I64_EXTEND32_S);break;
-  }
-}
-
-U0 JitMask(CWasmBuf *f,I64 size)
-{
-  if (size<8) {
-    WasmI64(f,1<<(size*8)-1);WasmByte(f,W_I64_AND);
-  }
-}
-
-U0 JitAluValue(CWasmBuf *f,I64 grp,I64 size)
+U0 JitAluValue(CWasmBuf *f,I64 grp,I64 size,I64 save=W_LOCAL_SET)
 {//Operands are locals 0 and 1; the result goes to local 2.
-  I64 op=W_I64_SUB;
-  switch (grp) {
-    case 0: case 2: op=W_I64_ADD;break;
-    case 1: op=W_I64_OR;break;
-    case 4: op=W_I64_AND;break;
-    case 6: op=W_I64_XOR;break;
-  }
   if (grp==2 || grp==3) {
-    WasmI32(f,jit_rfl);WasmLd64(f);WasmI64(f,1);
-    WasmByte(f,W_I64_AND);WasmArg(f,W_LOCAL_SET,6);
+    WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);WasmArg(f,W_LOCAL_SET,6);
+    WasmI64(f,0xFFFFFFFFFFFFFFFF>>(64-size*8));WasmArg(f,W_LOCAL_SET,45);
   }
-  WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_GET,1);WasmByte(f,op);
-  if (grp==2 || grp==3) {
-    WasmArg(f,W_LOCAL_GET,6);WasmByte(f,op);JitMask(f,size);
-  }
-  WasmArg(f,W_LOCAL_SET,2);
+  WasmCase(f,jit_expr_X86AluValue,jit_expr_X86AluValue_off,grp);
+  WasmArg(f,save,2);
 }
 
-U0 JitAluFlags(CWasmBuf *f,I64 grp,I64 size)
-{
-  if (grp==2 || grp==3) JitAdcFlags(f,grp==3,size);
-  else if (!grp) JitDefer(f,0,size);
-  else if (grp==5 || grp==7) JitDefer(f,1,size);
-  else JitDefer(f,2,size);
-}
+//Flag recipes for ADD, OR, ADC, SBB, AND, SUB, XOR and CMP.
+U8 jit_alu_flags[8]={0,2,0,1,2,1,2,1};
 
 U0 JitMulValue(CWasmBuf *f,I64 size,Bool is_signed)
 {//Low product in local 2 and upper operand-sized half in local 1.
-  I64 i,left,right;
-  CWasmBuf *g=&jit_part;
+  I64 i;
+  for (i=0;i<2;i++) {
+    WasmArg(f,W_LOCAL_GET,i);
+    if (is_signed && size<8) JitSign(f,size);
+  }
+  WasmByte(f,W_I64_MUL);WasmArg(f,W_LOCAL_SET,2);
   if (size==8) {
-    WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_GET,1);
-    WasmByte(f,W_I64_MUL);WasmArg(f,W_LOCAL_SET,2);
-    for (i=0;i<2;i++) {
-      WasmArg(f,W_LOCAL_GET,i);WasmI64(f,0xFFFFFFFF);
-      WasmByte(f,W_I64_AND);WasmArg(f,W_LOCAL_SET,6+i*2);
-      WasmArg(f,W_LOCAL_GET,i);WasmI64(f,32);
-      WasmByte(f,W_I64_SHR_U);WasmArg(f,W_LOCAL_SET,7+i*2);
-    }
-    for (i=0;i<4;i++) {
-      left=6+i>>1;right=8+i&1;
-      WasmArg(f,W_LOCAL_GET,left);WasmArg(f,W_LOCAL_GET,right);
-      WasmByte(f,W_I64_MUL);WasmArg(f,W_LOCAL_SET,10+i);
-    }
-    WasmArg(f,W_LOCAL_GET,10);WasmI64(f,32);WasmByte(f,W_I64_SHR_U);
-    for (i=11;i<=12;i++) {
-      WasmArg(f,W_LOCAL_GET,i);WasmI64(f,0xFFFFFFFF);
-      WasmByte(f,W_I64_AND);WasmByte(f,W_I64_ADD);
-    }
-    WasmArg(f,W_LOCAL_SET,14);WasmArg(f,W_LOCAL_GET,13);
-    for (i=11;i<=14;i++)
-      if (i!=13) {
-	WasmArg(f,W_LOCAL_GET,i);WasmI64(f,32);
-	WasmByte(f,W_I64_SHR_U);WasmByte(f,W_I64_ADD);
-      }
-    if (is_signed)
-      for (i=0;i<2;i++) {
-	WasmArg(f,W_LOCAL_GET,i);WasmI64(f,63);
-	WasmByte(f,W_I64_SHR_S);WasmArg(f,W_LOCAL_GET,1-i);
-	WasmByte(f,W_I64_AND);WasmByte(f,W_I64_SUB);
-      }
-    WasmArg(f,W_LOCAL_SET,1);
+    WasmI64(f,is_signed);WasmArg(f,W_LOCAL_SET,47);
+    WasmCopy(f,jit_expr_MulHigh,jit_expr_MulHigh_SIZE);
   } else {
-    for (i=0;i<2;i++) {
-      WasmArg(f,W_LOCAL_GET,i);
-      if (is_signed) JitSign(f,size);
-    }
-    WasmByte(f,W_I64_MUL);WasmArg(f,W_LOCAL_SET,2);
-    WasmArg(f,W_LOCAL_GET,2);WasmI64(f,size*8);
-    WasmByte(f,W_I64_SHR_U);JitMask(f,size);WasmArg(f,W_LOCAL_SET,1);
+    WasmArg(f,W_LOCAL_GET,2);WasmImmOp(f,W_I64_SHR_U,size*8);JitMask(f,size);
   }
-  g->cnt=0;g->overflow=FALSE;
-  WasmI32(g,jit_rfl);WasmI32(g,jit_rfl);WasmLd64(g);
-  WasmI64(g,~0x801);WasmByte(g,W_I64_AND);
-  if (is_signed && size<8) {
-    WasmArg(g,W_LOCAL_GET,2);JitSign(g,size);
-    WasmArg(g,W_LOCAL_GET,2);WasmByte(g,W_I64_NE);
-  } else {
-    WasmArg(g,W_LOCAL_GET,1);
-    if (is_signed) {
-      WasmArg(g,W_LOCAL_GET,2);WasmI64(g,63);WasmByte(g,W_I64_SHR_S);
-    } else WasmI64(g,0);
-    WasmByte(g,W_I64_NE);
-  }
-  WasmByte(g,W_I64_EXTEND_I32_U);WasmI64(g,0x801);
-  WasmByte(g,W_I64_MUL);WasmByte(g,W_I64_OR);WasmSt64(g);
-  JitPartial(f,g);
-}
-
-U0 JitDivExit(CWasmBuf *f)
-{//The condition on the stack asks the interpreter to handle this instruction.
-  jit_decode.side_exit=TRUE;WasmIf(f);JitMaterialize(f);
-  WasmI32(f,jit_rip_addr);WasmI64(f,jit_decode.i-jit_gbase);
-  WasmSt64(f);JitWriteBack(f);WasmI32(f,jit_decode.n);
-  WasmByte(f,W_RETURN);WasmByte(f,W_END);
+  WasmArg(f,W_LOCAL_SET,1);
+  JitDefer(f,JIT_MUL,size,0x801,is_signed);
 }
 
 U0 JitAdvance(CWasmBuf *f,I64 reg_num)
 {
-  JitRegRd(f,reg_num,8,TRUE);WasmArg(f,W_LOCAL_GET,6);
-  WasmByte(f,W_I64_ADD);JitRegWr(f,reg_num,8,TRUE);
+  JitRegRd(f,reg_num,8);WasmArg(f,W_LOCAL_GET,6);
+  WasmByte(f,W_I64_ADD);JitRegWr(f,reg_num,8);
 }
 
-U0 JitStringBody(CWasmBuf *f,I64 op,I64 size,Bool rex,Bool eager)
+U0 JitStringBody(CWasmBuf *f,I64 op,I64 size,Bool eager)
 {
-  CJitOperand mem;
+  CX86Operand mem;
+  Bool src,compare;
+  op&=~1;
+  src=op==0xA4 || op==0xA6 || op==0xAC;
+  compare=op==0xA6 || op==0xAE;
   mem.is_mem=TRUE;mem.known_ram=FALSE;
-  if (op==0xAC || op==0xAD) {
-    JitRegRd(f,6,8,TRUE);WasmArg(f,W_LOCAL_SET,3);
-    JitRmRd(f,&mem,size,rex);JitRegWr(f,0,size,rex);JitAdvance(f,6);
-  } else if (op==0xAA || op==0xAB) {
-    JitRegRd(f,7,8,TRUE);WasmArg(f,W_LOCAL_SET,3);
-    JitRegRd(f,0,size,rex);JitRmWr(f,&mem,size,rex);JitAdvance(f,7);
-  } else if (op==0xA4 || op==0xA5) {
-    JitRegRd(f,6,8,TRUE);WasmArg(f,W_LOCAL_SET,3);
-    JitRmRd(f,&mem,size,rex);WasmArg(f,W_LOCAL_SET,0);
-    JitRegRd(f,7,8,TRUE);WasmArg(f,W_LOCAL_SET,3);
-    WasmArg(f,W_LOCAL_GET,0);JitRmWr(f,&mem,size,rex);
-    JitAdvance(f,6);JitAdvance(f,7);
-  } else {
-    if (op==0xAE || op==0xAF) JitRegRd(f,0,size,rex);
-    else {
-      JitRegRd(f,6,8,TRUE);WasmArg(f,W_LOCAL_SET,3);
-      JitRmRd(f,&mem,size,rex);
-    }
-    WasmArg(f,W_LOCAL_SET,0);
-    JitRegRd(f,7,8,TRUE);WasmArg(f,W_LOCAL_SET,3);
-    JitRmRd(f,&mem,size,rex);WasmArg(f,W_LOCAL_SET,1);
-    WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_GET,1);
-    WasmByte(f,W_I64_SUB);WasmArg(f,W_LOCAL_SET,2);
-    if (eager) JitFlags(f,1,size);
-    else JitDefer(f,1,size);
-    if (op==0xA6 || op==0xA7) JitAdvance(f,6);
-    JitAdvance(f,7);
+  if (src) {
+    JitRegRd(f,6,8);WasmArg(f,W_LOCAL_SET,3);
+    JitOperand(f,&mem,size);
+  } else JitRegRd(f,0,size);
+  if (op==0xAC) JitRegWr(f,0,size);
+  else {
+    if (compare) WasmArg(f,W_LOCAL_SET,0);
+    JitRegRd(f,7,8);WasmArg(f,W_LOCAL_SET,3);
+    if (compare) {
+      JitOperand(f,&mem,size);WasmArg(f,W_LOCAL_SET,1);
+      JitAluValue(f,5,size);
+      if (eager) JitFlags(f,1,size);
+      else JitDefer(f,1,size);
+    } else JitOperand(f,&mem,size,TRUE);
   }
+  if (src) JitAdvance(f,6);
+  if (op!=0xAC) JitAdvance(f,7);
 }
 
-U0 JitRotateFlags(CWasmBuf *g,I64 bits,I64 cnt,I64 opn)
+U0 JitShift(CWasmBuf *f,CX86Operand *m,I64 size,I64 op,I64 cnt)
 {
-  WasmI32(g,jit_rfl);WasmI32(g,jit_rfl);WasmLd64(g);
-  if (cnt==1) WasmI64(g,~0x801);
-  else WasmI64(g,~1);
-  WasmByte(g,W_I64_AND);WasmArg(g,W_LOCAL_GET,1);WasmByte(g,W_I64_OR);
-  if (cnt==1) {
-    WasmArg(g,W_LOCAL_GET,2);WasmI64(g,bits-1);WasmByte(g,W_I64_SHR_U);
-    if (opn) {
-      WasmArg(g,W_LOCAL_GET,2);WasmI64(g,bits-2);
-      WasmByte(g,W_I64_SHR_U);
-    } else WasmArg(g,W_LOCAL_GET,1);
-    WasmByte(g,W_I64_XOR);WasmI64(g,1);WasmByte(g,W_I64_AND);
-    WasmI64(g,0x800);WasmByte(g,W_I64_MUL);WasmByte(g,W_I64_OR);
-  }
-  WasmSt64(g);
+  I64 bits=size*8,n=cnt,mask=1;
+  Bool through=op==2 || op==3;
+  if (op<2) n%=bits;
+  else if (through && size<4) n%=bits+1;
+  if (through && n) JitMaterialize(f);
+  JitOperand(f,m,size);WasmArg(f,W_LOCAL_SET,0);
+  if (n) {
+    if (through) {
+      WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);WasmArg(f,W_LOCAL_SET,1);
+    }
+    WasmI64(f,n);WasmArg(f,W_LOCAL_SET,47);
+    WasmI64(f,bits);WasmArg(f,W_LOCAL_SET,46);
+    WasmI64(f,0xFFFFFFFFFFFFFFFF>>(64-bits));WasmArg(f,W_LOCAL_SET,45);
+    WasmCase(f,jit_expr_X86ShiftValue,jit_expr_X86ShiftValue_off,op);
+  } else WasmArg(f,W_LOCAL_GET,0);
+  WasmArg(f,W_LOCAL_TEE,2);JitOperand(f,m,size,TRUE);
+  if (!cnt || through && !n) return;
+  if (op>=4) mask|=0xC4;
+  if (cnt==1) mask|=0x800;
+  JitDefer(f,JIT_SHIFT,size,mask,op,n);
+}
+
+U0 JitPushAddr(CWasmBuf *f,I64 size)
+{//The stack range has been checked before any source MMIO read.
+  JitRspAdd(f,-size);JitSpAddr(f);
+}
+
+U0 JitPush(CWasmBuf *f,I64 size)
+{
+  WasmArg(f,W_LOCAL_SET,JIT_VALUE);JitPushAddr(f,size);
+  WasmArg(f,W_LOCAL_GET,JIT_VALUE);JitMemIO(f,jit_store,size);
+}
+
+U0 JitPop(CWasmBuf *f,I64 size,I64 extra=0)
+{//Leave the old top on the operand stack while updating RSP.
+  JitSpAddr(f);JitMemIO(f,jit_load,size);JitRspAdd(f,size+extra);
 }
 
 Bool JitIntOp(CWasmBuf *f)
 {
   CJitDecode *d=&jit_decode;
-  CJitOperand m;
-  CWasmBuf *g=&jit_part;
-  I64 op=d->op,j=d->j,szv=d->size,rex=d->rex,lo=op&7,grp=op>>3,
-    size,width,value,ext=d->ext,reg_num,target,cnt,bits,rotate,shift,opn;
-  Bool dst_rm,is_signed,compare;
-  if (op==0x88 || op==0x89 || op==0x8A || op==0x8B) {
-    size=1;if (op&1) size=szv;
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    if (op&2) {
-      JitRmRd(f,&m,size,rex);JitRegWr(f,m.reg_num,size,rex);
-    } else {
-      JitRegRd(f,m.reg_num,size,rex);JitRmWr(f,&m,size,rex);
-    }
+  CX86Operand m;
+  I64 op=d->op,szv=d->size,lo=op&7,grp=op>>3,reg_num=lo|d->rex<<3&8,
+    size=1,stack_size=8,width,value,ext,target,cnt;
+  Bool dst_rm,compare,immediate;
+  if (op==0xF6 || op==0xF7) {
+    JitModRm(&m);ext=m.reg_num&7;
+  }
+  if (op&1) size=szv;
+  if (szv==2) stack_size=2;
+  if (0x88<=op<=0x8B) {
+    JitModRm(&m,f);
+    JitOperand(f,&m,size,FALSE,!(op&2));
+    JitOperand(f,&m,size,TRUE,op&2);
   } else if (op==0xD7) {
-    m.is_mem=TRUE;m.disp=0;m.base=3;m.index=-1;m.scale=1;
+    m.is_mem=TRUE;m.disp=0;m.base=3;m.index=-1;m.shift=0;
     m.rip_rel=FALSE;m.known_ram=FALSE;
-    JitEa(f,&m,j-jit_gbase);WasmArg(f,W_LOCAL_GET,3);
-    JitRegRd(f,0,1,TRUE);WasmByte(f,W_I64_ADD);WasmArg(f,W_LOCAL_SET,3);
-    JitRmRd(f,&m,1,TRUE);JitRegWr(f,0,1,TRUE);
+    JitEa(f,&m,d->j);WasmArg(f,W_LOCAL_GET,3);
+    JitRegRd(f,0,1);WasmByte(f,W_I64_ADD);WasmArg(f,W_LOCAL_SET,3);
+    JitOperand(f,&m,1);JitRegWr(f,0,1);
   } else if (op==0xC6 || op==0xC7) {
-    size=szv;if (op==0xC6) size=1;
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    value=JitImm(j,size);j+=JitImmLen(size);
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    WasmI64(f,value);JitRmWr(f,&m,size,rex);
+    width=X86ImmLen(size);JitModRm(&m,f,width);
+    WasmI64(f,JitImm(width));JitOperand(f,&m,size,TRUE);
   } else if (0xB0<=op<=0xBF) {
     size=szv;if (op<0xB8) size=1;
-    reg_num=op&7|d->rex_b<<3;
-    if (size==8) value=JitImm64(j);
-    else value=JitImm(j,size);
-    j+=size;WasmI64(f,value);JitRegWr(f,reg_num,size,rex);
-  } else if (op<0x40 && lo<=3) {
-    size=1;if (op&1) size=szv;
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    dst_rm=lo<=1;
+    WasmI64(f,JitImm(size));JitRegWr(f,reg_num,size);
+  } else if (op<0x40 && lo<=5 || 0x80<=op<=0x85 && op!=0x82 ||
+	op==0xA8 || op==0xA9 || (op==0xF6 || op==0xF7) && ext<=1) {
+    immediate=op<0x40 && lo>=4 || 0x80<=op<=0x83 || op>=0xA8;
+    dst_rm=op>=0x40 || lo>=4 || !(op&2);
+    compare=op==0x84 || op==0x85 || op>=0xA8; //TEST never writes a result.
+    if (compare) grp=4;
+    if (op<0x40 && lo>=4 || op==0xA8 || op==0xA9) {
+      m.is_mem=FALSE;m.r_m=0; //Immediate with accumulator.
+    } else if (op<0xF6) JitModRm(&m);
+    if (!compare && op>=0x80) grp=m.reg_num&7;
+    if (!d->n) d->compare_head=compare || grp==7;
+    if (immediate) {
+      width=X86ImmLen(size);if (op==0x83) width=1;
+      value=JitImm(width);
+      if (op>=0xF6 && width==2) value&=0xFFFF;
+    }
+    if (m.is_mem) JitEa(f,&m,d->j);
     if (grp==2 || grp==3) JitMaterialize(f);
-    if (dst_rm) JitRmRd(f,&m,size,rex);
-    else JitRegRd(f,m.reg_num,size,rex);
+    JitOperand(f,&m,size,FALSE,!dst_rm);
     WasmArg(f,W_LOCAL_SET,0);
-    if (dst_rm) JitRegRd(f,m.reg_num,size,rex);
-    else JitRmRd(f,&m,size,rex);
+    if (immediate) WasmI64(f,value);
+    else JitOperand(f,&m,size,FALSE,dst_rm);
     WasmArg(f,W_LOCAL_SET,1);JitAluValue(f,grp,size);
-    if (grp!=7) {
+    if (grp!=7 && !compare) {
       WasmArg(f,W_LOCAL_GET,2);
-      if (dst_rm) JitRmWr(f,&m,size,rex);
-      else JitRegWr(f,m.reg_num,size,rex);
+      JitOperand(f,&m,size,TRUE,!dst_rm);
     }
-    JitAluFlags(f,grp,size);
-  } else if (op<0x40 && (lo==4 || lo==5)) {
-    size=szv;if (lo==4) size=1;
-    value=JitImm(j,size);j+=JitImmLen(size);
-    if (grp==2 || grp==3) JitMaterialize(f);
-    JitRegRd(f,0,size,rex);WasmArg(f,W_LOCAL_SET,0);
-    WasmI64(f,value);WasmArg(f,W_LOCAL_SET,1);JitAluValue(f,grp,size);
-    if (grp!=7) {
-      WasmArg(f,W_LOCAL_GET,2);JitRegWr(f,0,size,rex);
-    }
-    JitAluFlags(f,grp,size);
-  } else if (op==0x80 || op==0x81 || op==0x83) {
-    size=szv;if (op==0x80) size=1;
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    if (op==0x81) {value=JitImm(j,size);j+=JitImmLen(size);}
-    else {value=JitImm(j,1);j++;}
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    if (ext==2 || ext==3) JitMaterialize(f);
-    JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,0);
-    WasmI64(f,value);WasmArg(f,W_LOCAL_SET,1);JitAluValue(f,ext,size);
-    if (ext!=7) {WasmArg(f,W_LOCAL_GET,2);JitRmWr(f,&m,size,rex);}
-    JitAluFlags(f,ext,size);
-  } else if (op==0x84 || op==0x85 || op==0xA8 || op==0xA9) {
-    size=1;if (op&1) size=szv;
-    if (op<0xA0) {
-      JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,0);
-      JitRegRd(f,m.reg_num,size,rex);
-    } else {
-      value=JitImm(j,size);j+=JitImmLen(size);
-      JitRegRd(f,0,size,rex);WasmArg(f,W_LOCAL_SET,0);WasmI64(f,value);
-    }
-    WasmArg(f,W_LOCAL_SET,1);JitAluValue(f,4,size);JitDefer(f,2,size);
+    if (grp==2 || grp==3) JitFlags(f,jit_alu_flags[grp],size,FALSE,TRUE);
+    else JitDefer(f,jit_alu_flags[grp],size);
   } else if (op==0x8D) {
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
+    JitModRm(&m);
     if (!m.is_mem) return FALSE;
-    JitEa(f,&m,j-jit_gbase);WasmArg(f,W_LOCAL_GET,3);
-    JitRegWr(f,m.reg_num,szv,rex);
+    JitEa(f,&m,d->j);WasmArg(f,W_LOCAL_GET,3);
+    JitRegWr(f,m.reg_num,szv);
   } else if (op==0xFE || op==0xFF) {
-    size=szv;if (op==0xFE) size=1;
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
+    JitModRm(&m);ext=m.reg_num&7;
     if (ext<=1) {
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,0);
+      if (m.is_mem) JitEa(f,&m,d->j);
+      JitOperand(f,&m,size);WasmArg(f,W_LOCAL_SET,0);
       WasmI64(f,1);WasmArg(f,W_LOCAL_SET,1);
-      WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_GET,1);
-      if (!ext) WasmByte(f,W_I64_ADD);
-      else WasmByte(f,W_I64_SUB);
-      WasmArg(f,W_LOCAL_SET,2);WasmArg(f,W_LOCAL_GET,2);
-      JitRmWr(f,&m,size,rex);g->cnt=0;g->overflow=FALSE;
-      JitIncFlags(g,size,ext);JitPartial(f,g);
+      JitAluValue(f,5*ext,size,W_LOCAL_TEE);
+      JitOperand(f,&m,size,TRUE);JitDefer(f,JIT_INC+ext,size,0x8D4);
     } else if (op==0xFF && (ext==2 || ext==4)) {
       JitMaterialize(f);
       if (ext==2) JitStackOperand(f,-8);
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,8,TRUE);WasmArg(f,W_LOCAL_SET,0);
-      if (ext==2) {
-	JitRspAdd(f,-8);JitSpAddr(f);WasmI64(f,j-jit_gbase);WasmSt64(f);
-      }
-      WasmArg(f,W_LOCAL_GET,0);d->term=TRUE;
+      if (m.is_mem) JitEa(f,&m,d->j);
+      JitOperand(f,&m,8);
+      if (ext==2) {JitPushAddr(f,8);WasmI64(f,d->j);JitRam(f,W_I64_STORE);}
+      d->term=TRUE;
     } else if (op==0xFF && ext==6) {
-      width=8;if (szv==2) width=2;
-      JitStackOperand(f,-width);
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,width,TRUE);WasmArg(f,W_LOCAL_SET,0);
-      JitRspAdd(f,-width);JitSpAddr(f);WasmArg(f,W_LOCAL_GET,0);
-      JitMemWr(f,width);
+      JitStackOperand(f,-stack_size);
+      if (m.is_mem) JitEa(f,&m,d->j);
+      JitOperand(f,&m,stack_size);JitPush(f,stack_size);
     } else return FALSE;
   } else if (0x50<=op<=0x5F) {
-    reg_num=op&7|d->rex_b<<3;width=8;if (szv==2) width=2;
     if (op<0x58) {
-      JitStackOperand(f,-width);JitRegRd(f,reg_num,width,TRUE);
-      WasmArg(f,W_LOCAL_SET,0);JitRspAdd(f,-width);JitSpAddr(f);
-      WasmArg(f,W_LOCAL_GET,0);JitMemWr(f,width);
+      JitStackOperand(f,-stack_size);JitRegRd(f,reg_num,stack_size);
+      JitPush(f,stack_size);
     } else {
-      JitStackOperand(f);JitSpAddr(f);JitMemRd(f,width);
-      WasmArg(f,W_LOCAL_SET,0);JitRspAdd(f,width);
-      WasmArg(f,W_LOCAL_GET,0);JitRegWr(f,reg_num,width,TRUE);
+      JitStackOperand(f);JitPop(f,stack_size);JitRegWr(f,reg_num,stack_size);
     }
   } else if (op==0x63) {
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    JitRmRd(f,&m,4,rex);JitSign(f,4);JitRegWr(f,m.reg_num,8,rex);
+    JitModRm(&m,f);
+    width=X86ImmLen(szv);JitOperand(f,&m,width);
+    if (szv==8) JitSign(f,4);
+    JitRegWr(f,m.reg_num,szv);
   } else if (0x70<=op<=0x7F) {
-    target=j+1-jit_gbase+JitImm(j,1);j++;
-    if (!JitTopBranch(f,op&15,target,j-jit_gbase) &&
-	!JitForwardBranch(f,op&15,target,j-jit_gbase)) {
-      JitMaterialize(f);
-      if (target==d->rip && !d->no_loop) {
-	d->loop_cc=op&15;d->loop_fall=j-jit_gbase;
-      } else {
-	WasmI64(f,target);WasmI64(f,j-jit_gbase);
-	JitCond(f,op&15);WasmByte(f,W_SELECT);
-      }
-      d->term=TRUE;
-    }
+    target=JitImm(1);target+=d->j;
+    JitBranch(f,op&15,target,d->j);
   } else if (op==0xEB || op==0xE9 || op==0xE8) {
     width=4;if (op==0xEB) width=1;
-    target=j+width-jit_gbase+JitImm(j,width);j+=width;
+    target=JitImm(width);target+=d->j;
     if (op==0xE8) {
-      JitMaterialize(f);JitStackOperand(f,-8);JitRspAdd(f,-8);
-      JitSpAddr(f);WasmI64(f,j-jit_gbase);WasmSt64(f);WasmI64(f,target);
+      JitMaterialize(f);JitStackOperand(f,-8);JitPushAddr(f,8);
+      WasmI64(f,d->j);JitRam(f,W_I64_STORE);WasmI64(f,target);
     } else {
       d->top_loop=d->top_at>=0 && target==d->rip &&
-	    d->top_target>=j-jit_gbase;
+	    d->top_target>=d->j;
       JitMaterialize(f);
       if (!d->top_loop) WasmI64(f,target);
     }
     d->term=TRUE;
   } else if (op==0xC3 || op==0xC2) {
     value=0;
-    if (op==0xC2) {value=JitImm(j,2)&0xFFFF;j+=2;}
-    JitMaterialize(f);JitStackOperand(f);JitSpAddr(f);WasmLd64(f);
-    JitRspAdd(f,8+value);d->term=TRUE;
+    if (op==0xC2) value=JitImm(2)&0xFFFF;
+    JitMaterialize(f);JitStackOperand(f);JitPop(f,8,value);d->term=TRUE;
   } else if (op==0xC9) {
-    width=8;if (szv==2) width=2;
-    JitStackOperand(f,0,5);JitRegRd(f,5,8,TRUE);JitRegWr(f,4,8,TRUE);
-    JitSpAddr(f);JitMemRd(f,width);WasmArg(f,W_LOCAL_SET,0);
-    JitRspAdd(f,width);WasmArg(f,W_LOCAL_GET,0);JitRegWr(f,5,width,TRUE);
+    JitStackOperand(f,0,5);JitRegRd(f,5,8);JitRegWr(f,4,8);
+    JitPop(f,stack_size);JitRegWr(f,5,stack_size);
   } else if (op==0x68 || op==0x6A) {
-    width=8;if (szv==2) width=2;
-    if (op==0x6A) {value=JitImm(j,1);j++;}
-    else {value=JitImm(j,width);j+=JitImmLen(width);}
-    JitStackOperand(f,-width);JitRspAdd(f,-width);JitSpAddr(f);
-    WasmI64(f,value);JitMemWr(f,width);
+    width=X86ImmLen(stack_size);if (op==0x6A) width=1;
+    value=JitImm(width);
+    JitStackOperand(f,-stack_size);JitPushAddr(f,stack_size);
+    WasmI64(f,value);JitMemIO(f,jit_store,stack_size);
   } else if (op==0x9C) {
-    JitMaterialize(f);JitStackOperand(f,-8);JitRspAdd(f,-8);
-    JitSpAddr(f);WasmI32(f,jit_rfl);WasmLd64(f);WasmSt64(f);
+    JitMaterialize(f);JitStackOperand(f,-8);JitPushAddr(f,8);
+    WasmWordRd(f,jit_host.rfl);JitRam(f,W_I64_STORE);
   } else if (op==0x9D) {
-    JitStackOperand(f);jit_flags.kind=-1;jit_flags.cnt=0;
-    jit_flags.first=jit_part_next;
-    WasmI32(f,jit_rfl);JitSpAddr(f);WasmLd64(f);
-    WasmI64(f,~0x10000);WasmByte(f,W_I64_AND);
-    WasmI64(f,2);WasmByte(f,W_I64_OR);WasmSt64(f);JitRspAdd(f,8);
-    WasmI64(f,j-jit_gbase);d->if_break=d->term=TRUE;
+    JitStackOperand(f);jit_flag_cnt=0;
+    WasmI32(f,jit_host.rfl);JitPop(f,8);
+    WasmImmOp(f,W_I64_AND,~0x10000);
+    WasmImmOp(f,W_I64_OR,2);WasmMem(f,W_I64_STORE);
+    WasmI64(f,d->j);d->if_break=d->term=TRUE;
   } else if (op==0xCF) {
-    JitStackOperand(f,0,4,40);jit_flags.kind=-1;jit_flags.cnt=0;
-    jit_flags.first=jit_part_next;
-    WasmI32(f,jit_rfl);JitSpAddr(f);WasmMem(f,W_I64_LOAD,16);WasmSt64(f);
-    JitSpAddr(f);WasmLd64(f);WasmArg(f,W_LOCAL_SET,0);
-    JitSpAddr(f);WasmMem(f,W_I64_LOAD,24);WasmArg(f,W_LOCAL_SET,1);
-    WasmArg(f,W_LOCAL_GET,1);JitRegWr(f,4,8,TRUE);
-    WasmArg(f,W_LOCAL_GET,0);d->if_break=d->term=TRUE;
+    JitStackOperand(f,0,4,40);jit_flag_cnt=0;
+    WasmI32(f,jit_host.rfl);JitSpAddr(f);JitRam(f,W_I64_LOAD,16);WasmMem(f,W_I64_STORE);
+    JitSpAddr(f);JitRam(f,W_I64_LOAD);
+    JitSpAddr(f);JitRam(f,W_I64_LOAD,24);JitRegWr(f,4,8);
+    d->if_break=d->term=TRUE;
   } else if (op==0x8F) {
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
+    JitModRm(&m);
     if (m.reg_num&7) return FALSE;
-    width=8;if (szv==2) width=2;
-    JitStackOperand(f);JitSpAddr(f);JitMemRd(f,width);
-    WasmArg(f,W_LOCAL_SET,0);JitRspAdd(f,width);
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    WasmArg(f,W_LOCAL_GET,0);JitRmWr(f,&m,width,TRUE);
+    JitStackOperand(f);JitPop(f,stack_size);
+    if (m.is_mem) JitEa(f,&m,d->j);
+    JitOperand(f,&m,stack_size,TRUE);
   } else if (op==0x69 || op==0x6B) {
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    if (op==0x6B) {value=JitImm(j,1);j++;}
-    else {value=JitImm(j,szv);j+=JitImmLen(szv);}
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    JitRmRd(f,&m,szv,rex);WasmArg(f,W_LOCAL_SET,0);
+    width=X86ImmLen(szv);if (op==0x6B) width=1;
+    JitModRm(&m,f,width);value=JitImm(width);
+    JitOperand(f,&m,szv);WasmArg(f,W_LOCAL_SET,0);
     WasmI64(f,value);WasmArg(f,W_LOCAL_SET,1);JitMulValue(f,szv,TRUE);
-    WasmArg(f,W_LOCAL_GET,2);JitRegWr(f,m.reg_num,szv,rex);
+    WasmArg(f,W_LOCAL_GET,2);JitRegWr(f,m.reg_num,szv);
   } else if (0xA4<=op<=0xA7 || 0xAA<=op<=0xAF) {
-    size=1;if (op&1) size=szv;
-    WasmI64(f,size);WasmI64(f,-size);WasmI32(f,jit_rfl);
+    WasmI64(f,size);WasmI64(f,-size);WasmI32(f,jit_host.rfl);
     WasmMem(f,W_I32_LOAD,0,2);WasmI32(f,0x400);
     WasmByte(f,W_I32_AND);WasmByte(f,W_I32_EQZ);WasmByte(f,W_SELECT);
     WasmArg(f,W_LOCAL_SET,6);
-    if (!d->rep) JitStringBody(f,op,size,rex,FALSE);
+    if (!d->rep) JitStringBody(f,op,size,FALSE);
     else {
       compare=op==0xA6 || op==0xA7 || op==0xAE || op==0xAF;
-      JitMaterialize(f);WasmByte(f,W_BLOCK);WasmByte(f,0x40);
-      WasmByte(f,W_LOOP);WasmByte(f,0x40);
-      JitRegRd(f,1,8,TRUE);WasmByte(f,W_I64_EQZ);WasmArg(f,W_BR_IF,1);
-      JitStringBody(f,op,size,rex,TRUE);
-      JitRegRd(f,1,8,TRUE);WasmI64(f,1);WasmByte(f,W_I64_SUB);
-      JitRegWr(f,1,8,TRUE);
+      JitMaterialize(f);WasmArg(f,W_BLOCK,0x40);WasmArg(f,W_LOOP,0x40);
+      JitRegRd(f,1,8);WasmByte(f,W_I64_EQZ);WasmArg(f,W_BR_IF,1);
+      JitStringBody(f,op,size,TRUE);
+      JitRegRd(f,1,8);WasmImmOp(f,W_I64_SUB,1);
+      JitRegWr(f,1,8);
       if (compare) {
-	if (d->rep==1) JitCond(f,4);
-	else JitCond(f,5);
+	JitCond(f,4+(d->rep==2));
 	WasmByte(f,W_I32_EQZ);WasmArg(f,W_BR_IF,1);
       }
       WasmArg(f,W_BR,0);WasmByte(f,W_END);WasmByte(f,W_END);
-      WasmI64(f,j-jit_gbase);d->term=TRUE;
+      WasmI64(f,d->j);d->term=TRUE;
     }
   } else if (0xFA<=op<=0xFD) {
     value=0x400;if (op<=0xFB) value=0x200;
-    JitMaterialize(f);WasmI32(f,jit_rfl);WasmI32(f,jit_rfl);WasmLd64(f);
-    if (op&1) {WasmI64(f,value);WasmByte(f,W_I64_OR);}
-    else {WasmI64(f,~value);WasmByte(f,W_I64_AND);}
-    WasmSt64(f);
+    JitMaterialize(f);
+    WasmI32(f,jit_host.rfl);WasmWordRd(f,jit_host.rfl);
+    if (op&1) WasmImmOp(f,W_I64_OR,value);
+    else WasmImmOp(f,W_I64_AND,~value);
+    WasmMem(f,W_I64_STORE);
     if (op==0xFB) {
-      WasmI64(f,j-jit_gbase);d->if_break=d->term=TRUE;
+      WasmI64(f,d->j);d->if_break=d->term=TRUE;
     }
   } else if (op==0xC0 || op==0xC1 || op==0xD0 || op==0xD1) {
-    size=1;if (op&1) size=szv;
-    opn=ext;JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
+    JitModRm(&m);
     cnt=1;
     if (op<0xD0) {
-      cnt=JitCodeByte(j++);
+      cnt=JitImm(1);
       if (size==8) cnt&=63;
       else cnt&=31;
     }
-    if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-    bits=size*8;
-    if (opn<2) {
-      rotate=cnt%bits;JitRmRd(f,&m,size,rex);JitMask(f,size);
-      WasmArg(f,W_LOCAL_SET,0);WasmArg(f,W_LOCAL_GET,0);
-      if (size==8) {
-	WasmI64(f,rotate);
-	if (opn) WasmByte(f,W_I64_ROTR);
-	else WasmByte(f,W_I64_ROTL);
-      } else if (rotate) {
-	WasmI64(f,rotate);
-	if (opn) WasmByte(f,W_I64_SHR_U);
-	else WasmByte(f,W_I64_SHL);
-	WasmArg(f,W_LOCAL_GET,0);WasmI64(f,bits-rotate);
-	if (opn) WasmByte(f,W_I64_SHL);
-	else WasmByte(f,W_I64_SHR_U);
-	WasmByte(f,W_I64_OR);JitMask(f,size);
-      }
-      WasmArg(f,W_LOCAL_SET,2);WasmArg(f,W_LOCAL_GET,2);
-      JitRmWr(f,&m,size,rex);
-      if (cnt) {
-	WasmArg(f,W_LOCAL_GET,2);
-	if (opn) WasmI64(f,bits-1);
-	else WasmI64(f,0);
-	WasmByte(f,W_I64_SHR_U);WasmI64(f,1);WasmByte(f,W_I64_AND);
-	WasmArg(f,W_LOCAL_SET,1);g->cnt=0;g->overflow=FALSE;
-	JitRotateFlags(g,bits,cnt,opn);JitPartial(f,g);
-      }
-    } else if (opn==4 || opn==5 || opn==7) {
-      JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,0);
-      if (cnt) {
-	WasmArg(f,W_LOCAL_GET,0);
-	if (opn==7) JitSign(f,size);
-	WasmI64(f,cnt);
-	if (opn==4) WasmByte(f,W_I64_SHL);
-	else if (opn==5) WasmByte(f,W_I64_SHR_U);
-	else WasmByte(f,W_I64_SHR_S);
-	if (opn!=5) JitMask(f,size);
-	WasmArg(f,W_LOCAL_SET,2);WasmArg(f,W_LOCAL_GET,0);
-	shift=cnt-1;
-	if (opn==4) shift=bits-cnt;
-	else if (opn==7 && cnt>bits) shift=bits-1;
-	WasmI64(f,shift);WasmByte(f,W_I64_SHR_U);
-	WasmI64(f,1);WasmByte(f,W_I64_AND);WasmArg(f,W_LOCAL_SET,1);
-	WasmArg(f,W_LOCAL_GET,2);JitRmWr(f,&m,size,rex);
-	g->cnt=0;g->overflow=FALSE;JitShiftFlags(g,size,cnt,opn);
-	JitPartial(f,g);
-      } else {WasmArg(f,W_LOCAL_GET,0);JitRmWr(f,&m,size,rex);}
-    } else return FALSE;
+    if (m.is_mem) JitEa(f,&m,d->j);
+    JitShift(f,&m,size,m.reg_num&7,cnt);
   } else if (op==0xF6 || op==0xF7) {
-    size=szv;if (op==0xF6) size=1;
-    JitModRm(&m,j,d->rex_r,d->rex_x,d->rex_b);j=m.j;
-    if (ext<=1) {
-      value=JitImm(j,size);
-      if (size==2) value&=0xFFFF;
-      j+=JitImmLen(size);
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,0);
-      WasmI64(f,value);WasmArg(f,W_LOCAL_SET,1);
-      JitAluValue(f,4,size);JitDefer(f,2,size);
-    } else if (ext==2) {
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,size,rex);WasmI64(f,-1);WasmByte(f,W_I64_XOR);
-      JitRmWr(f,&m,size,rex);
+    if (ext>=6) JitMaterialize(f);
+    if (m.is_mem) {
+      JitEa(f,&m,d->j);
+      if (ext>=6 && !m.known_ram) JitRamOperand(f);
+    }
+    JitOperand(f,&m,size);
+    if (ext==2) {
+      WasmImmOp(f,W_I64_XOR,-1);
+      JitOperand(f,&m,size,TRUE);
     } else if (ext==3) {
-      if (m.is_mem) JitEa(f,&m,j-jit_gbase);
-      JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,1);
+      WasmArg(f,W_LOCAL_SET,1);
       WasmI64(f,0);WasmArg(f,W_LOCAL_SET,0);JitAluValue(f,5,size);
-      WasmArg(f,W_LOCAL_GET,2);JitRmWr(f,&m,size,rex);JitDefer(f,1,size);
+      WasmArg(f,W_LOCAL_GET,2);JitOperand(f,&m,size,TRUE);JitDefer(f,1,size);
     } else {
-      if (ext>=6) JitMaterialize(f);
-      if (m.is_mem) {
-	JitEa(f,&m,j-jit_gbase);
-	if (ext>=6 && !m.known_ram) {
-	  WasmArg(f,W_LOCAL_GET,3);WasmI64(f,JIT_MEM_SIZE);
-	  WasmByte(f,W_I64_GE_U);JitDivExit(f);
-	}
-      }
-      JitRmRd(f,&m,size,rex);WasmArg(f,W_LOCAL_SET,0);
+      WasmArg(f,W_LOCAL_SET,0);
       if (ext<=5) {
-	JitRegRd(f,0,size,rex);WasmArg(f,W_LOCAL_SET,1);
-	JitMulValue(f,size,ext==5);WasmArg(f,W_LOCAL_GET,2);
-	if (size==1) JitRegWr(f,0,2,TRUE);
-	else {
-	  JitRegWr(f,0,size,rex);WasmArg(f,W_LOCAL_GET,1);
-	  JitRegWr(f,2,size,rex);
-	}
+	JitRegRd(f,0,size);WasmArg(f,W_LOCAL_SET,1);
+	JitMulValue(f,size,ext==5);
       } else {
-	is_signed=ext==7;
-	if (is_signed && size<8) {
-	  WasmArg(f,W_LOCAL_GET,0);JitSign(f,size);WasmArg(f,W_LOCAL_SET,0);
+	JitRegRd(f,2,8);WasmArg(f,W_LOCAL_SET,6);
+	JitRegRd(f,0,8);WasmArg(f,W_LOCAL_SET,1);
+	WasmI64(f,size);WasmArg(f,W_LOCAL_SET,45);
+	WasmI64(f,ext==7);WasmArg(f,W_LOCAL_SET,46);
+	WasmCopy(f,jit_expr_X86Div,jit_expr_X86Div_SIZE);
+	WasmByte(f,W_I64_EQZ);JitFaultExit(f);
+      }
+      WasmArg(f,W_LOCAL_GET,2);
+      if (size==1) {
+	if (ext>=6) { //DIV returns quotient in AL and remainder in AH.
+	  JitMask(f,1);WasmArg(f,W_LOCAL_GET,1);
+	  WasmImmOp(f,W_I64_SHL,8);WasmByte(f,W_I64_OR);
 	}
-	WasmArg(f,W_LOCAL_GET,0);WasmByte(f,W_I64_EQZ);JitDivExit(f);
-	if (size==1) {
-	  JitRegRd(f,0,2,TRUE);
-	  if (is_signed) JitSign(f,2);
-	  WasmArg(f,W_LOCAL_SET,1);
-	} else if (size==8) {
-	  JitRegRd(f,0,8,TRUE);WasmArg(f,W_LOCAL_SET,1);
-	  JitRegRd(f,2,8,TRUE);
-	  if (is_signed) {
-	    WasmArg(f,W_LOCAL_GET,1);WasmI64(f,63);WasmByte(f,W_I64_SHR_S);
-	  } else WasmI64(f,0);
-	  WasmByte(f,W_I64_NE);JitDivExit(f);
-	} else {
-	  JitRegRd(f,2,size,rex);WasmI64(f,size*8);WasmByte(f,W_I64_SHL);
-	  JitRegRd(f,0,size,rex);WasmByte(f,W_I64_OR);
-	  if (is_signed && size==2) JitSign(f,4);
-	  WasmArg(f,W_LOCAL_SET,1);
-	}
-	if (is_signed) {
-	  WasmArg(f,W_LOCAL_GET,0);WasmI64(f,-1);WasmByte(f,W_I64_EQ);
-	  WasmArg(f,W_LOCAL_GET,1);WasmI64(f,1<<63);WasmByte(f,W_I64_EQ);
-	  WasmByte(f,W_I32_AND);JitDivExit(f);
-	}
-	WasmArg(f,W_LOCAL_GET,1);WasmArg(f,W_LOCAL_GET,0);
-	if (is_signed) WasmByte(f,W_I64_DIV_S);
-	else WasmByte(f,W_I64_DIV_U);
-	WasmArg(f,W_LOCAL_SET,2);
-	if (size<8) {
-	  bits=size*8;
-	  if (is_signed) bits--;
-	  WasmArg(f,W_LOCAL_GET,2);WasmI64(f,1<<bits-1);
-	  if (is_signed) WasmByte(f,W_I64_GT_S);
-	  else WasmByte(f,W_I64_GT_U);
-	  if (is_signed) {
-	    WasmArg(f,W_LOCAL_GET,2);WasmI64(f,-(1<<(size*8-1)));
-	    WasmByte(f,W_I64_LT_S);WasmByte(f,W_I32_OR);
-	  }
-	  JitDivExit(f);
-	}
-	WasmArg(f,W_LOCAL_GET,1);WasmArg(f,W_LOCAL_GET,0);
-	if (is_signed) WasmByte(f,W_I64_REM_S);
-	else WasmByte(f,W_I64_REM_U);
-	WasmArg(f,W_LOCAL_SET,1);WasmArg(f,W_LOCAL_GET,2);
-	if (size==1) {
-	  WasmI64(f,255);WasmByte(f,W_I64_AND);WasmArg(f,W_LOCAL_GET,1);
-	  WasmI64(f,255);WasmByte(f,W_I64_AND);WasmI64(f,8);
-	  WasmByte(f,W_I64_SHL);WasmByte(f,W_I64_OR);JitRegWr(f,0,2,TRUE);
-	} else {
-	  JitRegWr(f,0,size,rex);WasmArg(f,W_LOCAL_GET,1);
-	  JitRegWr(f,2,size,rex);
-	}
+	JitRegWr(f,0,2);
+      } else {
+	JitRegWr(f,0,size);WasmArg(f,W_LOCAL_GET,1);JitRegWr(f,2,size);
       }
     }
   } else if (op==0x98) {
-    if (d->rex_w) {size=8;width=4;}
-    else if (szv==2) {size=2;width=1;}
-    else {size=4;width=2;}
-    JitRegRd(f,0,width,rex);JitSign(f,width);JitRegWr(f,0,size,rex);
+    width=szv/2;
+    JitRegRd(f,0,width);JitSign(f,width);JitRegWr(f,0,szv);
   } else if (op==0x99) {
-    size=4;if (d->rex_w) size=8;
-    JitRegRd(f,0,size,rex);
-    if (size==4) JitSign(f,4);
-    WasmI64(f,63);WasmByte(f,W_I64_SHR_S);JitRegWr(f,2,size,rex);
-  } else if (op!=0x90 || rex) return FALSE;
-  d->j=j;
+    JitRegRd(f,0,szv);JitSign(f,szv);
+    WasmImmOp(f,W_I64_SHR_S,63);JitRegWr(f,2,szv);
+  } else if (op!=0x90 || d->rex) return FALSE;
   return TRUE;
 }

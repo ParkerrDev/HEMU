@@ -1,33 +1,7 @@
 //The x87 stack uses F64 precision.
 //80-bit memory operands are rejected; this is not an 80-bit x87 model.
 
-F64 BitsToF64(U64 bits)
-{
-  return bits(F64);
-}
-
-U64 F64ToBits(F64 value)
-{
-  return value(U64);
-}
-
-F64 IntToF64(I64 value)
-{
-  return ToF64(value);
-}
-
-Bool F64NaN(F64 value)
-{//Classify the bits; native HolyC equality compares the representation.
-  return value(U64)&0x7FFFFFFFFFFFFFFF>0x7FF0000000000000;
-}
-
-Bool F64Eq(F64 arg1,F64 arg2)
-{//Numeric equality identifies both zeros, and never a NaN.
-  U64 bits1=arg1(U64),bits2=arg2(U64),
-	mag1=bits1&0x7FFFFFFFFFFFFFFF,mag2=bits2&0x7FFFFFFFFFFFFFFF;
-  return mag1<=0x7FF0000000000000 && mag2<=0x7FF0000000000000 &&
-	(bits1==bits2 || !mag1 && !mag2);
-}
+#include "X86Float"
 
 I64 F64ToInt(F64 value)
 {//An invalid signed conversion returns integer indefinite.
@@ -40,30 +14,21 @@ I64 F64ToInt(F64 value)
 
 F64 F32ToF64(U64 bits)
 {//Subnormal F32 inputs retain the legacy zero approximation.
-  U64 sign=bits>>31&1,exp=bits>>23&0xFF,frac=bits&0x7FFFFF,res;
-  if (!exp)
-    res=sign<<63;
-  else if (exp==0xFF)
-    res=sign<<63|0x7FF<<52|frac<<29;
-  else
-    res=sign<<63|(exp-127+1023)<<52|frac<<29;
-  return res(F64);
+  U64 sign=bits<<32&0x8000000000000000,exp=bits>>23&255;
+  if (!exp) return sign(F64);
+  if (exp==255) exp=2047;
+  else exp+=1023-127;
+  return (sign|exp<<52|(bits&0x7FFFFF)<<29)(F64);
 }
 
 U64 F64ToF32b(F64 value)
 {//Legacy truncation to F32, including underflow to signed zero.
-  U64 bits=value(U64),sign=bits>>63&1,frac=bits&0xFFFFFFFFFFFFF;
-  I64 exp=bits>>52&0x7FF,next;
-  if (!exp)
-    return sign<<31;
-  if (exp==0x7FF)
-    return sign<<31|0xFF<<23|frac>>29;
-  next=exp-1023+127;
-  if (next<=0)
-    return sign<<31;
-  if (next>=0xFF)
-    return sign<<31|0xFF<<23;
-  return sign<<31|next<<23|frac>>29;
+  U64 bits=value(U64),sign=bits>>32&0x80000000,
+      exp=bits>>52&2047,frac=bits>>29&0x7FFFFF;
+  if (exp==2047) return sign|0x7F800000|frac;
+  if (exp<=1023-127) return sign;
+  if (exp>=1023-127+255) return sign|0x7F800000;
+  return sign|(exp-1023+127)<<23|frac;
 }
 
 U0 FPush(F64 value)
@@ -72,139 +37,56 @@ U0 FPush(F64 value)
   fpr[fsp]=value;
 }
 
-F64 FPopv()
+U0 FpuPop(I64 cnt=1)
 {
-  F64 res=fpr[fsp];
-  fsp=(fsp+1)&7;
-  return res;
+  fsp=(fsp+cnt)&7;
 }
 
-F64 FStv(I64 i)
-{
-  return fpr[(fsp+i)&7];
-}
-
-U0 FStset(I64 i,F64 value)
-{
-  fpr[(fsp+i)&7]=value;
-}
-
-F64 FIntRound(F64 value,I64 mode)
-{//x87 rounding: nearest even, down, up or truncate.
-  I64 i;
-  F64 res,part;
-  U64 mag=value(U64)&0x7FFFFFFFFFFFFFFF;
-  if (mag>=0x4330000000000000 || !mag)
-    return value;
-  i=value;res=i;
-  if (!mode) {
-    part=value-res;
-    if (part>0.5 || part==0.5 && i&1)
-      res++;
-    else if (part< -0.5 || part== -0.5 && i&1)
-      res--;
-  } else if (mode==1 && res>value)
-    res--;
-  else if (mode==2 && res<value)
-    res++;
-  if (!(res(U64)&0x7FFFFFFFFFFFFFFF))
-    return (value(U64)&0x8000000000000000)(F64);
-  return res;
-}
-
-I64 RoundCW(F64 value)
-{
-  return F64ToInt(FIntRound(value,x87_cw>>10&3));
-}
+#define FPU_ST0 fpr[fsp&7]
+#define FPU_ST1 fpr[(fsp+1)&7]
 
 U0 FIntStore(I64 size,Bool trunc,Bool pop)
 {//FIST(P)/FISTTP with the destination's range and masked exception flags.
-  I64 mode=x87_cw>>10&3,limit=1<<(size*8-1),res;
-  U64 bound=0x40E0000000000000,bits,mag;
-  F64 value=FStv(0),rounded;
-  if (trunc)
-    mode=3;
+  I64 mode=x87_cw>>10&3,res,flags;
+  F64 value=FPU_ST0,rounded;
+  if (trunc) mode=3;
   rounded=FIntRound(value,mode);
-  if (size==4)
-    bound=0x41E0000000000000;
-  else if (size==8)
-    bound=0x43E0000000000000;
-  x87_sw&=~0x200;
-  bits=rounded(U64);mag=bits&0x7FFFFFFFFFFFFFFF;
-  if (mag>bound || mag==bound && !(bits>>63)) {
-    x87_sw|=1;
+  flags=FIntBits(value,rounded,FIntBound(size),trunc);
+  x87_sw=x87_sw&~0x200|flags;
+  if (flags&1) {
     if (!(x87_cw&1)) {
       x87_sw|=0x8080;
       return;
     }
-    res=limit;
-  } else {
-    res=rounded;
-    if (!F64Eq(rounded,value)) {
-      x87_sw|=0x20;
-      if (!trunc && Abs(rounded)>Abs(value))
-	x87_sw|=0x200;
-    }
-  }
+    res=1<<(size*8-1);
+  } else res=rounded;
   WrMem(ea,size,res);
   if (pop)
-    FPopv;
+    FpuPop;
 }
 
 U0 FCmpSW(F64 arg1,F64 arg2)
 {//FCOM condition bits C3/C2/C0.
-  x87_sw&=~0x4500;
-  if (F64NaN(arg1) || F64NaN(arg2))
-    x87_sw|=0x4500;
-  else if (arg1<arg2)
-    x87_sw|=0x100;
-  else if (F64Eq(arg1,arg2))
-    x87_sw|=0x4000;
+  x87_sw=x87_sw&~0x4500|FCompare(arg1,arg2)<<8;
 }
 
 Bool FCmpFL(F64 arg1,F64 arg2,Bool unordered=FALSE)
-{//FCOMI/FUCOMI clear OF/SF/AF as well as setting ZF/PF/CF.
-  U64 bits1=arg1(U64)&0x7FFFFFFFFFFFFFFF,
-	bits2=arg2(U64)&0x7FFFFFFFFFFFFFFF;
-  Bool nan=bits1>0x7FF0000000000000 || bits2>0x7FF0000000000000,
-	invalid=nan && !unordered;
-  if (bits1>0x7FF0000000000000 && !(bits1&0x8000000000000) ||
-	bits2>0x7FF0000000000000 && !(bits2&0x8000000000000))
-    invalid=TRUE;
+{//An unmasked invalid exception preserves ZF/PF/CF and TOP.
+  U64 bits1=arg1(U64)&0x7FFFFFFFFFFFFFFF,bits2=arg2(U64)&0x7FFFFFFFFFFFFFFF;
+  I64 cmp=FCompare(arg1,arg2);
   x87_sw&=~0x200;
   rfl&=~(F_OF|F_SF|F_AF);
-  if (invalid) {
+  if (cmp&F_PF && (!unordered ||
+	0x7FF0000000000000<bits1<0x7FF8000000000000 ||
+	0x7FF0000000000000<bits2<0x7FF8000000000000)) {
     x87_sw|=1;
     if (!(x87_cw&1)) {
       x87_sw|=0x8080;
-      return FALSE; //Unmasked invalid leaves ZF/PF/CF and TOP unchanged.
+      return FALSE;
     }
   }
-  rfl&=~(F_ZF|F_PF|F_CF);
-  if (nan)
-    rfl|=F_ZF|F_PF|F_CF;
-  else if (F64Eq(arg1,arg2))
-    rfl|=F_ZF;
-  else if (arg1<arg2)
-    rfl|=F_CF;
+  rfl=rfl&~(F_ZF|F_PF|F_CF)|cmp;
   return TRUE;
-}
-
-F64 FArith(I64 op,F64 arg1,F64 arg2)
-{//The memory and ST0-destination opcode order.
-  switch (op) {
-    case 0:
-      return arg1+arg2;
-    case 1:
-      return arg1*arg2;
-    case 4:
-      return arg1-arg2;
-    case 5:
-      return arg2-arg1;
-    case 6:
-      return arg1/arg2;
-  }
-  return arg2/arg1;
 }
 
 U64 FSwGet()
@@ -212,316 +94,157 @@ U64 FSwGet()
   return x87_sw&~0x3800|fsp<<11;
 }
 
+U0 FpuStArith(I64 sub,F64 arg)
+{//Arithmetic and comparisons with ST0 as the destination.
+  if (sub==2 || sub==3) {
+    FCmpSW(FPU_ST0,arg);
+    if (sub==3) FpuPop;
+  } else
+    FPU_ST0=FArith(sub,FPU_ST0,arg);
+}
+
 Bool FpuMem(I64 op,I64 sub)
 {
-  I64 i,value,digit;
+  I64 i,value,digit,size=4;
   Bool neg;
   F64 arg;
-  switch (op) {
-    case 0xD9:
-      switch (sub) {
-	case 0: //FLD m32.
-	  FPush(F32ToF64(RdMem(ea,4)));
-	  break;
-	case 2...3: //FST(P) m32.
-	  WrMem(ea,4,F64ToF32b(FStv(0)));
-	  if (sub==3) FPopv;
-	  break;
-	case 5: //FLDCW.
-	  x87_cw=RdMem(ea,2);
-	  break;
-	case 7: //FNSTCW.
-	  WrMem(ea,2,x87_cw);
-	  break;
-	default:
-	  return FALSE;
-      }
-      break;
-    case 0xDB:
-      switch (sub) {
-	case 0: //FILD m32.
-	  FPush(IntToF64(SignExtTo64(RdMem(ea,4),4)));
-	  break;
-	case 1...3: //FISTTP/FIST/FISTP m32.
-	  FIntStore(4,sub==1,sub!=2);
-	  break;
-	default:
-	  return FALSE;
-      }
-      break;
-    case 0xDD:
-      switch (sub) {
-	case 0: //FLD m64.
-	  FPush(BitsToF64(RdMem(ea,8)));
-	  break;
-	case 1: //FISTTP m64.
-	  FIntStore(8,TRUE,TRUE);
-	  break;
-	case 2...3: //FST(P) m64.
-	  WrMem(ea,8,F64ToBits(FStv(0)));
-	  if (sub==3) FPopv;
-	  break;
-	case 7: //FNSTSW m16.
-	  WrMem(ea,2,FSwGet);
-	  break;
-	default:
-	  return FALSE;
-      }
-      break;
-    case 0xDF:
-      switch (sub) {
-	case 0: //FILD m16.
-	  FPush(IntToF64(SignExtTo64(RdMem(ea,2),2)));
-	  break;
-	case 1...3: //FISTTP/FIST/FISTP m16.
-	  FIntStore(2,sub==1,sub!=2);
-	  break;
-	case 4: //FBLD: 18 decimal digits, then the sign byte.
-	  value=0;
-	  for (i=8;i>=0;i--) {
-	    digit=RdMem(ea+i,1);
-	    value=value*100+digit>>4*10+digit&15;
-	  }
-	  if (RdMem(ea+9,1)&0x80) value=-value;
-	  FPush(IntToF64(value));
-	  break;
-	case 5: //FILD m64.
-	  FPush(IntToF64(RdMem(ea,8)));
-	  break;
-	case 6: //FBSTP.
-	  value=RoundCW(FStv(0));
-	  neg=value<0;
-	  if (neg) value=-value;
-	  for (i=0;i<9;i++) {
-	    WrMem(ea+i,1,value%10|(value/10%10)<<4);
-	    value/=100;
-	  }
-	  if (neg) WrMem(ea+9,1,0x80);
-	  else WrMem(ea+9,1,0);
-	  FPopv;
-	  break;
-	case 7: //FISTP m64.
-	  FIntStore(8,FALSE,TRUE);
-      }
-      break;
-    case 0xD8:
-    case 0xDC:
-      if (op==0xD8) arg=F32ToF64(RdMem(ea,4));
-      else arg=BitsToF64(RdMem(ea,8));
-      if (sub==2 || sub==3) {
-	FCmpSW(FStv(0),arg);
-	if (sub==3) FPopv;
-      } else
-	FStset(0,FArith(sub,FStv(0),arg));
-      break;
-    case 0xDA:
-    case 0xDE:
-      if (op==0xDA) arg=IntToF64(SignExtTo64(RdMem(ea,4),4));
-      else arg=IntToF64(SignExtTo64(RdMem(ea,2),2));
-      if (sub==2 || sub==3) {
-	FCmpSW(FStv(0),arg);
-	if (sub==3) FPopv;
-      } else
-	FStset(0,FArith(sub,FStv(0),arg));
-      break;
-    default:
-      return FALSE;
-  }
-  return TRUE;
-}
-
-Bool FpuConst(I64 op)
-{
-  switch (op) {
-    case 0: FPush(1.0); break;
-    case 1: FPush(0x400A934F0979A371(F64)); break;
-    case 2: FPush(0x3FF71547652B82FE(F64)); break;
-    case 3: FPush(0x400921FB54442D18(F64)); break;
-    case 4: FPush(0x3FD34413509F79FF(F64)); break;
-    case 5: FPush(0x3FE62E42FEFA39EF(F64)); break;
-    case 6: FPush(0.0); break;
-    default: return FALSE;
-  }
-  return TRUE;
-}
-
-Bool FpuMath(I64 sub,I64 op)
-{
-  I64 exp;
-  F64 arg1,arg2,res,log2e=0x3FF71547652B82FE(F64);
-  if (sub==6) {
-    switch (op) {
-      case 0: //F2XM1.
-	FStset(0,Pow(2.0,FStv(0))-1.0);
-	break;
-      case 1: //FYL2X.
-	res=FStv(1)*Ln(FStv(0))*log2e;
-	FPopv;FStset(0,res);
-	break;
-      case 2: //FPTAN.
-	FStset(0,Tan(FStv(0)));FPush(1.0);
-	break;
-      case 3: //FPATAN.
-	res=Arg(FStv(0),FStv(1));
-	FPopv;FStset(0,res);
-	break;
-      case 4: //FXTRACT.
-	arg1=FStv(0);
-	if (!(arg1(U64)&0x7FFFFFFFFFFFFFFF)) {
-	  FStset(0,0.0);FPush(0.0);
-	} else {
-	  arg2=arg1;
-	  if (arg2<0) arg2=-arg2;
-	  exp=F64ToInt(Ln(arg2)*log2e);
-	  if (IntToF64(exp)>Ln(arg2)*log2e) exp--;
-	  FStset(0,IntToF64(exp));
-	  FPush(arg1/Pow(2.0,IntToF64(exp)));
-	}
-	break;
-      case 6: //FDECSTP.
-	fsp=(fsp-1)&7;
-	break;
-      case 7: //FINCSTP.
-	fsp=(fsp+1)&7;
-	break;
-      default:
-	return FALSE;
-    }
-  } else {
-    switch (op) {
-      case 0: //FPREM.
-	arg1=FStv(0);arg2=FStv(1);
-	FStset(0,arg1-IntToF64(F64ToInt(arg1/arg2))*arg2);
-	break;
-      case 1: //FYL2XP1.
-	res=FStv(1)*Ln(FStv(0)+1.0)*log2e;
-	FPopv;FStset(0,res);
-	break;
-      case 2: //FSQRT.
-	FStset(0,Sqrt(FStv(0)));
-	break;
-      case 3: //FSINCOS.
-	arg1=FStv(0);FStset(0,Sin(arg1));FPush(Cos(arg1));
-	break;
-      case 4: //FRNDINT.
-	FStset(0,FIntRound(FStv(0),x87_cw>>10&3));
-	break;
-      case 5: //FSCALE.
-	FStset(0,FStv(0)*Pow(2.0,IntToF64(F64ToInt(FStv(1)))));
-	break;
-      case 6: //FSIN.
-	FStset(0,Sin(FStv(0)));
-	break;
-      case 7: //FCOS.
-	FStset(0,Cos(FStv(0)));
-    }
-  }
-  return TRUE;
-}
-
-Bool FpuReg(I64 op,I64 sub,I64 sti)
-{
-  Bool cond;
-  F64 value;
-  if ((op==0xDA || op==0xDB) && sub<4) { //FCMOVcc.
-    switch (sub) {
-      case 0: cond=rfl&F_CF!=0; break;
-      case 1: cond=rfl&F_ZF!=0; break;
-      case 2: cond=rfl&(F_CF|F_ZF)!=0; break;
-      case 3: cond=rfl&F_PF!=0;
-    }
-    if (op==0xDB) cond=!cond;
-    if (cond) FStset(0,FStv(sti));
+  if (op&4) size=2;
+  if (!(op&1) || !sub) { //All four arithmetic groups and FLD/FILD share the memory operand.
+    if (op&2) arg=SignExtTo64(RdMem(ea,size),size);
+    else if (op&4) arg=RdMem(ea,8)(F64);
+    else arg=F32ToF64(RdMem(ea,4));
+    if (op&1) FPush(arg);
+    else FpuStArith(sub,arg);
     return TRUE;
   }
-  switch (op) {
-    case 0xD9:
-      switch (sub) {
-	case 0: //FLD ST(i).
-	  FPush(FStv(sti));
-	  break;
-	case 1: //FXCH.
-	  value=FStv(0);
-	  FStset(0,FStv(sti));FStset(sti,value);
-	  break;
-	case 2:
-	  return !sti; //FNOP is D9 D0 only.
-	case 4:
-	  if (!sti) FStset(0,-FStv(0));
-	  else if (sti==1)
-	    FStset(0,(FStv(0)(U64)&0x7FFFFFFFFFFFFFFF)(F64));
-	  else if (sti==4) {
-	    x87_sw&=~0x200;FCmpSW(FStv(0),0.0);
-	  } else
-	    return FALSE;
-	  break;
-	case 5:
-	  return FpuConst(sti);
-	case 6...7:
-	  return FpuMath(sub,sti);
-	default:
-	  return FALSE;
+  switch (op<<4|sub) {
+    case 0xDF5: FPush(ToF64(RdMem(ea,8)(I64))); break;
+    case 0xDB1...0xDB3: case 0xDF1...0xDF3:
+      FIntStore(size,sub==1,sub!=2);
+      break;
+    case 0xDD1: case 0xDF7: FIntStore(8,sub==1,TRUE); break;
+    case 0xD92...0xD93: case 0xDD2...0xDD3:
+      if (op==0xD9) WrMem(ea,4,F64ToF32b(FPU_ST0));
+      else WrMem(ea,8,FPU_ST0(U64));
+      if (sub==3) FpuPop;
+      break;
+    case 0xD95: x87_cw=RdMem(ea,2); break;
+    case 0xD97: WrMem(ea,2,x87_cw); break;
+    case 0xDD7: WrMem(ea,2,FSwGet); break;
+    case 0xDF4: //FBLD: 18 decimal digits and a sign byte.
+      value=0;
+      for (i=8;i>=0;i--) {
+	digit=RdMem(ea+i,1);
+	value=value*100+digit>>4*10+digit&15;
       }
+      if (RdMem(ea+9,1)&0x80) value=-value;
+      FPush(ToF64(value));
       break;
-    case 0xD8:
-      if (sub==2 || sub==3) {
-	FCmpSW(FStv(0),FStv(sti));
-	if (sub==3) FPopv;
-      } else
-	FStset(0,FArith(sub,FStv(0),FStv(sti)));
-      break;
-    case 0xDA:
-      if (sub!=5 || sti!=1) return FALSE;
-      FCmpSW(FStv(0),FStv(1));FPopv;FPopv; //FUCOMPP.
-      break;
-    case 0xDC:
-      if (sub==2 || sub==3) return FALSE;
-      if (sub>=4) sub^=1;
-      FStset(sti,FArith(sub,FStv(sti),FStv(0)));
-      break;
-    case 0xDD:
-      if (!sub) //FFREE: native compiler pairs it with FINCSTP.
-	return TRUE;
-      if (sub==2 || sub==3) {
-	FStset(sti,FStv(0));
-	if (sub==3) FPopv;
-      } else if (sub==4 || sub==5) {
-	FCmpSW(FStv(0),FStv(sti));
-	if (sub==5) FPopv;
-      } else
-	return FALSE;
-      break;
-    case 0xDE:
-      if (sub==3) {
-	if (sti!=1) return FALSE;
-	FCmpSW(FStv(0),FStv(1));FPopv;FPopv;
-      } else {
-	if (sub==2) return FALSE;
-	if (sub>=4) sub^=1;
-	FStset(sti,FArith(sub,FStv(sti),FStv(0)));
-	FPopv;
+    case 0xDF6: //FBSTP.
+      value=F64ToInt(FIntRound(FPU_ST0,x87_cw>>10&3));
+      neg=value<0;
+      if (neg) value=-value;
+      for (i=0;i<9;i++) {
+	WrMem(ea+i,1,value%10|(value/10%10)<<4);
+	value/=100;
       }
-      break;
-    case 0xDB:
-      if (sub==4 && sti==3) { //FNINIT.
-	fsp=0;x87_cw=0x37F;x87_sw=0;
-      } else if (sub==4 && sti==2)
-	x87_sw&=~0x80FF; //FNCLEX.
-      else if (sub==5 || sub==6)
-	FCmpFL(FStv(0),FStv(sti),sub==5);
-      else
-	return FALSE;
-      break;
-    case 0xDF:
-      if (sub==4 && !sti)
-	reg[0]=reg[0]&~0xFFFF|FSwGet&0xFFFF;
-      else if (sub==5 || sub==6) {
-	if (FCmpFL(FStv(0),FStv(sti),sub==5)) FPopv;
-      } else
-	return FALSE;
+      WrMem(ea+9,1,neg<<7);
+      FpuPop;
       break;
     default:
       return FALSE;
+  }
+  return TRUE;
+}
+
+Bool FpuD9(I64 byte)
+{//Fixed x87 opcodes D9 D0 through D9 FF.
+  I64 exp;
+  F64 x=FPU_ST0,y,log2e=0x3FF71547652B82FE(F64);
+  switch (byte) {
+    case 0xD0: break; //FNOP.
+    case 0xE0: FPU_ST0=-x; break;
+    case 0xE1: FPU_ST0=(x(U64)&0x7FFFFFFFFFFFFFFF)(F64); break;
+    case 0xE4: x87_sw=x87_sw&~0x4700|FTestBits(x(U64)); break; //FTST.
+    case 0xE8...0xEE: FPush(fpu_const[byte-0xE8](F64)); break;
+    case 0xF0: FPU_ST0=Pow(2.0,x)-1.0; break; //F2XM1.
+    case 0xF1: case 0xF9: //FYL2X, FYL2XP1.
+      if (byte==0xF9) x+=1.0;
+      y=FPU_ST1*Ln(x)*log2e;
+      FpuPop;FPU_ST0=y;
+      break;
+    case 0xF2: FPU_ST0=Tan(x);FPush(1.0); break;
+    case 0xF3: y=Arg(x,FPU_ST1);FpuPop;FPU_ST0=y; break;
+    case 0xF4: //FXTRACT.
+      if (!(x(U64)&0x7FFFFFFFFFFFFFFF)) {
+	FPU_ST0=0.0;FPush(0.0);
+      } else {
+	y=Ln(Abs(x))*log2e;
+	exp=F64ToInt(y);
+	if (ToF64(exp)>y) exp--;
+	FPU_ST0=ToF64(exp);FPush(x/Pow(2.0,ToF64(exp)));
+      }
+      break;
+    case 0xF6: fsp=(fsp-1)&7; break;
+    case 0xF7: fsp=(fsp+1)&7; break;
+    case 0xF8: //FPREM.
+      y=FPU_ST1;
+      FPU_ST0=x-ToF64(F64ToInt(x/y))*y;
+      break;
+    case 0xFA: FPU_ST0=Sqrt(x); break;
+    case 0xFB: FPU_ST0=Sin(x);FPush(Cos(x)); break;
+    case 0xFC: FPU_ST0=FIntRound(x,x87_cw>>10&3); break;
+    case 0xFD: FPU_ST0=x*Pow(2.0,ToF64(F64ToInt(FPU_ST1))); break;
+    case 0xFE: FPU_ST0=Sin(x); break;
+    case 0xFF: FPU_ST0=Cos(x); break;
+    default:
+      return FALSE;
+  }
+  return TRUE;
+}
+
+U8 fpu_cc[4]={F_CF,F_ZF,F_CF|F_ZF,F_PF};
+
+Bool FpuReg(I64 op,I64 sub,I64 sti)
+{//x87 register forms are selected by the escape and ModRM /digit.
+  F64 *slot=&fpr[(fsp+sti)&7],x=FPU_ST0,y=*slot;
+  switch (op<<4|sub) {
+    case 0xD80...0xD87: FpuStArith(sub,y); break;
+    case 0xD90: FPush(y); break; //FLD ST(i).
+    case 0xD91: FPU_ST0=y;*slot=x; break; //FXCH.
+    case 0xD92...0xD97: return FpuD9(0xC0|sub<<3|sti);
+    case 0xDA0...0xDA3: case 0xDB0...0xDB3: //FCMOVcc.
+      if (rfl&fpu_cc[sub]!=0 ^^ op==0xDB) FPU_ST0=y;
+      break;
+    case 0xDB5...0xDB6: case 0xDF5...0xDF6:
+      if (FCmpFL(x,y,sub==5) && op==0xDF) FpuPop;
+      break;
+    case 0xDC0...0xDC1: case 0xDC4...0xDC7:
+    case 0xDE0...0xDE1: case 0xDE4...0xDE7:
+      if (sub>=4) sub^=1;
+      *slot=FArith(sub,y,x);
+      if (op==0xDE) FpuPop;
+      break;
+    case 0xDA5: case 0xDE3: //FUCOMPP/FCOMPP.
+      if (sti!=1) return FALSE;
+      FCmpSW(x,y);FpuPop(2);
+      break;
+    case 0xDD0: break; //FFREE, paired with FINCSTP.
+    case 0xDD2...0xDD5:
+      if (sub<4) *slot=x;
+      else FCmpSW(x,y);
+      if (sub&1) FpuPop;
+      break;
+    case 0xDB4:
+      if (sti==3) {fsp=0;x87_cw=0x37F;x87_sw=0;} //FNINIT.
+      else if (sti==2) x87_sw&=~0x80FF; //FNCLEX.
+      else return FALSE;
+      break;
+    case 0xDF4:
+      if (sti) return FALSE;
+      reg[0].u16[0]=FSwGet;
+      break;
+    default: return FALSE;
   }
   return TRUE;
 }

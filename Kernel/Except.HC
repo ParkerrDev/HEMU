@@ -25,12 +25,7 @@ U0 ExceptDiv(U64 fault_rip)
   if (off>=mem_size || reg[4]>mem_size || sp<40)
     return;
   WrMem(gdtr_base+cs_idx+5,1,code|1); //Loading CS sets accessed.
-  WrMem(sp-8,8,g_ss);
-  WrMem(sp-16,8,reg[4]);
-  WrMem(sp-24,8,rfl|0x10000); //Faults save RF, with no error-code word.
-  WrMem(sp-32,8,g_cs);
-  WrMem(sp-40,8,fault_rip);
-  reg[4]=sp-40;
+  IntFrame(sp,rfl|0x10000); //Faults save RF, without an error-code word.
   rfl&=~0x34100; //TF,NT,RF,VM clear in either gate type.
   if (attr&15==14) rfl&=~F_IF;
   g_cs=sel&~3;
