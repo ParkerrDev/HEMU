@@ -128,15 +128,21 @@ U8 *FileMap(const char *name,I64 *_size)
 }
 
 //Guest words can start at any byte, including unaligned symbol records.
-template<class T> T GuestLoad(U8 *p)
+U64 GuestU64(U64 a)
 {
-  T value;
-  memcpy(&value,p,sizeof(value));
-  return value;
+  U64 res=0;
+  if (a<=mem_size-8)
+    memcpy(&res,mem+a,8);
+  return res;
 }
-#define GuestLoad64 GuestLoad<U64>
-#define GuestLoad32 GuestLoad<U32>
-U0 GuestStore64(U8 *p,I64 value) {memcpy(p,&value,sizeof(value));}
+
+U64 GuestU32(U64 a)
+{
+  U32 res=0;
+  if (a<=mem_size-4)
+    memcpy(&res,mem+a,4);
+  return res;
+}
 
 I64 ClampI64(I64 v,I64 lo,I64 hi)
 {

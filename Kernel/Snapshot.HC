@@ -1,12 +1,9 @@
 #include "Cpu"
-#ifdef SMP_SNAP
-#include "SnapRegsSmp"
-#else
 #include "SnapRegs"
-#endif
+#include "Display"
 
 Bool g_names_ok;
-U64 g_inited,g_budget,g_clock_line;
+U64 g_inited,g_clock_line;
 
 U0 Present()
 {//Startup never exposes an incomplete draw buffer.
@@ -23,49 +20,46 @@ U0 Present()
 
 U0 Frame()
 {
-  I64 mx=__host_msx,my=__host_msy,mz=__host_wheel,mb=__host_msb,sc,
-	ns=__host_ns,budget=__host_budget;
+  I64 sc,mb=__host_msb,budget=MaxI64(__host_budget,1);
   if (g_names_ok) {
-    GuestMouseXY(mx,my);GuestMouseAxis(of_d3.z,mz,FALSE);
+    GuestMouseXY(__host_msx,__host_msy);
+    GuestMouseAxis(of_d3.z,__host_wheel,FALSE);
     mem[guest.ms_lb]=mb&1;mem[guest.ms_rb]=mb>>1&1;
     mem[guest.ms_hard_installed]=1;
   }
   //IRQ1 owns the consumer. Excess events stay queued in the host.
-  while (kbd_qt-kbd_qh<64) {
-    sc=__host_key;
-    if (sc<0)
-      break;
+  while (kbd_qt-kbd_qh<64 && (sc=__host_key)>=0)
     InjectKey(sc);
-  }
-  ns=ClampI64(ns,0,100000000);
-  budget=MaxI64(budget,1);
-  TimeFrame(ns,budget);
-  g_budget=icount+budget;
-  Run(g_budget);
+  TimeFrame(ClampI64(__host_ns,0,100000000),budget);
+  Run(icount+budget);
   Present;
 }
 
-U0 CaptureInit()
-{//Observe GrUpdateScrn after its VGA/text update returns. These addresses
-//do not replace instructions; Step executes the instruction after capture.
-  U64 update=GuestFun("GrUpdateScrn");
-  g_capture_rip=GuestCallRet(update,
-	GuestFun("GrUpdateVGAGraphics"),1024);
-  g_capture_text=GuestCallRet(update,
-	GuestFun("GrUpdateTextModeText"),1024);
-  if (g_capture_rip)
-    g_capture_gate[g_capture_rip&0xFFFF]=1;
-  if (g_capture_text)
-    g_capture_gate[g_capture_text&0xFFFF]=1;
-  video_image=guest.gr_image;
+U64 CaptureAt(U64 update,U8 *callee)
+{//Where update goes on after its first direct call to callee, else 0. Step
+//captures the frame there, before it executes that instruction.
+  U64 a,fun=GuestFun(callee);
+  if (update && fun)
+    for (a=update;a<update+1024 && a<=mem_size-5;a++)
+      if (mem[a]==0xE8 && (a+5+*(mem+a+1)(I32 *))&0xFFFFFFFF==fun) {
+	g_capture_gate[(a+5)&0xFFFF]=1;
+	return a+5;
+      }
+  return 0;
 }
 
-#include "Display"
+U0 CaptureInit()
+{//Observe GrUpdateScrn after its VGA and text updates return.
+  U64 update=GuestFun("GrUpdateScrn");
+  g_capture_rip=CaptureAt(update,"GrUpdateVGAGraphics");
+  g_capture_text=CaptureAt(update,"GrUpdateTextModeText");
+  video_image=guest.gr_image;
+}
 
 U0 HemuInit()
 {
   F64 resume_tS;
-  I64 resume_ns,resume_ticks,wall_line;
+  I64 wall_line;
   U64 wall;
   InitMem(RAM_SIZE+SCR_SIZE);
   __snap_load(mem);
@@ -73,16 +67,13 @@ U0 HemuInit()
   mem[g_gc_sentinel]=0xF4;
   DevRst;
   SetSnapRegs;
-  if (g_names_ok=GuestNamesFind(g_cpu_st[0].f_msr_fsbase) && GuestRasterFind()) {
+  if (g_names_ok=GuestNamesFind(g_cpu_st[0].f_msr_fsbase) && GuestRasterFind) {
     hpet_freq=GuestU64(guest.hpet_freq);
     //RAM-only captures omit device registers. Resume their display epoch
     //so outstanding tS deadlines remain meaningful.
     resume_tS=*(mem+guest.winmgr_last_refresh_tS)(F64 *);
-    resume_ns=resume_tS*NS_SEC;
-    resume_ticks=resume_tS*hpet_freq;
-    tsc=resume_ns;
-    hpet_ctr=GuestU64(guest.hpet_initial)+
-	  resume_ticks;
+    tsc=ToI64(resume_tS*NS_SEC);
+    hpet_ctr=GuestU64(guest.hpet_initial)+ToI64(resume_tS*hpet_freq);
     wall=GuestU64(GuestVar("wall"));
     wall_line=GuestMember("CWallPaperGlbls","top_line");
     if (wall && wall_line>=0 && wall+wall_line<RAM_SIZE) {
@@ -100,16 +91,16 @@ U0 HemuInit()
 U0 GuestCacheDrop()
 {//Disk replacement can arrive while the guest is paused. A null drive
 //makes the next disk lookup miss without disturbing the guest's LRU links.
-  I64 next=GuestMember("CCacheBlk","next_lru"),dv=GuestMember("CCacheBlk","dv"),
-	count=0;
-  U64 slot=GuestVarMember("blkdev","CBlkDevGlbls","cache_ctrl"),root,p,size;
-  if (!slot || next<0 || dv<0) return;
-  root=GuestU64(slot);
-  size=MaxI64(next,dv)+8;
-  if (!RenderRange(root,next+8)) return;
-  for (p=GuestU64(root+next);p!=root && count++<0x100000;p=GuestU64(p+next)) {
-    if (!RenderRange(p,size)) break;
-    *(mem+p+dv)(U64 *)=0;
+  I64 of[2],slot,count=0;
+  U64 root,p;
+  if (!GuestMembersGet("CCacheBlk","next_lru\0dv\0",of) ||
+	!GuestMembersGet("CBlkDevGlbls","cache_ctrl\0",&slot,"blkdev"))
+    return;
+  root=p=GuestU64(slot);
+  if (!RenderRange(root,of[0]+8)) return;
+  while ((p=GuestU64(p+of[0]))!=root && count++<0x100000) {
+    if (!RenderRange(p,MaxI64(of[0],of[1])+8)) break;
+    *(mem+p+of[1])(U64 *)=0;
   }
 }
 
