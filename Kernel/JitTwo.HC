@@ -3,7 +3,7 @@ Bool JitTwoOp(CWasmBuf *f)
   CJitDecode *d=&jit_decode;
   CX86Operand m;
   I64 op=d->op,size=d->size,
-	width,target,ext,which,bit,offset,mask,k;
+	width,target,ext,which,bit,k;
   if (op==0x31 && jit_host.tsc) {
     WasmWordRd(f,jit_host.tsc);WasmArg(f,W_LOCAL_TEE,0);JitRegWr(f,0,4);
     WasmArg(f,W_LOCAL_GET,0);WasmImmOp(f,W_I64_SHR_U,32);JitRegWr(f,2,4);
@@ -32,27 +32,35 @@ Bool JitTwoOp(CWasmBuf *f)
   } else if (0x80<=op<=0x8F) {
     target=JitImm(4);target+=d->j;
     JitBranch(f,op&15,target,d->j);
-  } else if (op==0xBA) {
-    JitModRm(&m);which=m.reg_num&7-4;
-    if (which<0) return FALSE;
-    bit=JitImm(1)&(size*8-1);width=size;
-    JitMaterialize(f);
-    if (m.is_mem) {
-      JitEa(f,&m,d->j);offset=bit>>3;bit&=7;width=1;
-      if (offset) {
-	WasmArg(f,W_LOCAL_GET,3);WasmImmOp(f,W_I64_ADD,offset);WasmArg(f,W_LOCAL_SET,3);
-      }
+  } else if (op==0xBA || op&0xE7==0xA3) { //BT, BTS, BTR and BTC.
+    JitModRm(&m);which=op>>3&3;
+    if (op==0xBA) {
+      which=m.reg_num&7-4;
+      if (which<0) return FALSE;
+      bit=JitImm(1)&(size*8-1);
     }
-    mask=1<<bit;JitOperand(f,&m,width);WasmArg(f,W_LOCAL_SET,0);
+    JitMaterialize(f);width=size;
+    if (m.is_mem) JitEa(f,&m,d->j);
+    if (op==0xBA) WasmI64(f,bit);
+    else JitRegRd(f,m.reg_num,size);
+    if (m.is_mem) { //A register bit offset is signed.
+      if (op!=0xBA) JitSign(f,size);
+      WasmArg(f,W_LOCAL_TEE,1);WasmImmOp(f,W_I64_SHR_S,3);
+      WasmArg(f,W_LOCAL_GET,3);WasmByte(f,W_I64_ADD);WasmArg(f,W_LOCAL_SET,3);
+      WasmArg(f,W_LOCAL_GET,1);WasmImmOp(f,W_I64_AND,7);width=1;
+    } else WasmImmOp(f,W_I64_AND,size*8-1);
+    WasmArg(f,W_LOCAL_SET,1);
+    JitOperand(f,&m,width);WasmArg(f,W_LOCAL_SET,0);
     JitKeepBits(f,jit_host.rfl,1);
-    WasmArg(f,W_LOCAL_GET,0);WasmImmOp(f,W_I64_SHR_U,bit);
+    WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_GET,1);WasmByte(f,W_I64_SHR_U);
     WasmImmOp(f,W_I64_AND,1);WasmByte(f,W_I64_OR);
     WasmMem(f,W_I64_STORE);
     if (which) {
       WasmArg(f,W_LOCAL_GET,0);
-      if (which==1) WasmImmOp(f,W_I64_OR,mask);
-      else if (which==2) WasmImmOp(f,W_I64_AND,~mask);
-      else WasmImmOp(f,W_I64_XOR,mask);
+      WasmI64(f,1);WasmArg(f,W_LOCAL_GET,1);WasmByte(f,W_I64_SHL);
+      if (which==2) {WasmImmOp(f,W_I64_XOR,-1);WasmByte(f,W_I64_AND);}
+      else if (which==1) WasmByte(f,W_I64_OR);
+      else WasmByte(f,W_I64_XOR);
       JitOperand(f,&m,width,TRUE);
     }
   } else if (op==0x1F) {
