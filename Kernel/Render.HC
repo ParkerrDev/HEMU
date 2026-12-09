@@ -98,10 +98,7 @@ U0 RenderInit()
 {
   I64 size=GuestMember("CHashClass","size");
   if (render_ready) return;
-  render_ready=TRUE;
-  MemSet(render_code,0,sizeof(render_code));
-  MemSet(render_gate,0,sizeof(render_gate));
-  MemSet(render_calls,0,sizeof(render_calls));
+  render_ready=TRUE; //Its tables start zeroed, once per machine.
   render_dc_size=GuestU64(GuestHashFind("CDC",HTT_CLASS)+size);
   render_task_size=GuestU64(GuestHashFind("CTask",HTT_CLASS)+size);
   if (!render_dc_size || !render_task_size) return;
@@ -127,7 +124,7 @@ U0 VideoLine(U64 vga_arg,U64 src_arg,I64 cnt,U64 dst_arg,Bool flush)
     if (flush || v!=d[i]) {
       d[i]=v;
       for (b=j=0;j<64;j+=8)
-	b|=mem[table+(v>>j&255)]<<j;
+	b|=mem[table+v>>j&255]<<j;
       WrMem(vga+i*8,8,b);
     }
   }

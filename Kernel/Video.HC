@@ -3,9 +3,9 @@ U64 video_image;
 
 U0 CaptureBuf(U64 src,Bool planar)
 {//Publish a complete 640x480 screen from either guest buffer format.
-  I64 bytes=640*480;
-  if (planar) bytes/=2;
-  if (!src || !GuestRange(src,bytes) || g_win_surface || !__capture_lock) return;
+  I64 bytes=640*480>>planar;
+  if (!src || !GuestRange(src,bytes) || g_win_surface ||
+	!__capture_lock) return;
   if (planar) VideoPlanes(mem+src,g_desk,FALSE);
   else MemCpy(g_desk,mem+src,bytes);
   g_desk_ready=1;

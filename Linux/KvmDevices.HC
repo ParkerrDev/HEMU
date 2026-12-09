@@ -10,11 +10,13 @@ Bool KvmDevicesInit(U64 task)
   U64 drvs,drv;
   I64 off;
   F64 refresh;
-  if (!GuestNamesFind(task) || (kvm_dc_body=GuestMember("CDC","body"))<0) return FALSE;
+  if (!GuestNamesFind(task) || (kvm_dc_body=GuestMember("CDC","body"))<0)
+    return FALSE;
   drvs=GuestVarMember("blkdev","CBlkDevGlbls","let_to_drv");
   off=GuestMember("CDrv","dv_signature");
-  if (!guest.ms_irq || !drvs || off<0 || !guest.gr_dc1 || !guest.gr_zoomed_dc || !guest.gr_zoom ||
-	!guest.hpet_initial || !(kvm_hpet_freq=GuestU64(guest.hpet_freq))) return FALSE;
+  if (!guest.ms_irq || !drvs || off<0 || !guest.gr_dc1 ||
+	!guest.gr_zoomed_dc || !guest.gr_zoom || !guest.hpet_initial ||
+	!(kvm_hpet_freq=GuestU64(guest.hpet_freq))) return FALSE;
   mem[guest.ms_hard_installed]=mem[guest.ms_irq]=TRUE;
   if (drv=GuestU64(drvs+('T'-'A')*8))
     MemSet(mem+drv+off,0,4); //The capture's CD drive has no device here.
