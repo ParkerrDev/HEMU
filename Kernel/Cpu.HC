@@ -506,11 +506,6 @@ U0 Step()
 
 #include "GuestCall" //Host calls into the guest. Run below hooks them.
 
-U64 RamBase()
-{//Where guest RAM starts in this program's memory.
-  return mem;
-}
-
 Bool CoreAttach()
 {//Hands this core's state to the host's JIT. TRUE if the host has one.
   Bool res=__jit_state(&reg[0],&rfl,&rip);
