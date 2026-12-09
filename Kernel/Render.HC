@@ -70,7 +70,7 @@ U64 GuestCodeSize(U8 *name)
   I64 off=GuestMember("CHashSrcSym","dbg_info"),m[3];
   U64 dbg=GuestU64(GuestHashFind(name,HTT_FUN)+off),first,last;
   if (off<0 || !dbg ||
-	!GuestMembersGet("CDbgInfo","min_line\0max_line\0body\0",m,3))
+	!GuestMembersGet("CDbgInfo","min_line\0max_line\0body\0",m))
     return 0;
   first=GuestU32(dbg+m[0]);last=GuestU32(dbg+m[1]);
   if (last<first || last-first>65536) return 0;
