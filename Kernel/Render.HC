@@ -12,7 +12,7 @@ U8 render_gate[65536];
 I64 render_calls[RENDER_CODE_NUM];
 U8 render_frame[RENDER_CODE_NUM]={24,40,40,40,56,56,0,0,40};
 U64 video_reverse;
-U64 render_dc_size,render_task_size,render_code_lo,render_code_end;
+U64 render_dc_size,render_task_size,render_pages;
 
 I64 RenderFastSet(I64 value=-1)
 {
@@ -42,10 +42,18 @@ Bool RenderReadSafe(U64 addr,U64 size,I64 args=0)
 	reg[4]-RENDER_FRAME_SIZE,RENDER_FRAME_SIZE+args);
 }
 
+U64 RenderPages(U64 addr,U64 size)
+{//64 KB pages folded into 64 bits; a clear bit is a sure miss.
+  I64 p=addr>>16,n=(addr+size-1)>>16-p+1;
+  if (!size || n>=64) return -1;
+  n=1<<n-1;
+  return n<<(p&63)|n>>(64-p&63);
+}
+
 Bool RenderHitsCode(U64 addr,U64 size)
 {//Guest heaps and stacks usually lie outside the drawing code altogether.
   I64 i;
-  if (addr>=render_code_end || addr+size<=render_code_lo) return FALSE;
+  if (!(RenderPages(addr,size)&render_pages)) return FALSE;
   for (i=0;i<RENDER_CODE_NUM;i++)
     if (render_code[i].addr && RenderOverlap(addr,size,
 	  render_code[i].addr,render_code[i].size)) return TRUE;
@@ -78,8 +86,7 @@ U0 RenderCodeSave(I64 index,U8 *name,U8 *next=NULL)
   if (next) size=GuestFun(next)-addr;
   else size=GuestCodeSize(name);
   if (!size || size>65536 || !RenderRange(addr,size)) return;
-  if (!render_code_end || addr<render_code_lo) render_code_lo=addr;
-  if (addr+size>render_code_end) render_code_end=addr+size;
+  render_pages|=RenderPages(addr,size);
   code->addr=addr;code->size=size;code->bytes=MAlloc(size);
   MemCpy(code->bytes,mem+addr,size);
   if (render_frame[index]) {
