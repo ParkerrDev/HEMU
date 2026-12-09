@@ -31,7 +31,7 @@ I64 DskClusOff(U64 entry,I64 size,I64 bytes,I64 zero)
 
 I64 *DskInfo(I64 bytes)
 {//Only image metadata crosses the host boundary. Disk bytes stay outside RAM.
-  U32 hdr[20];
+  U32 hdr[26];
   U64 *q=hdr,*l1,*l2;
   I64 version,bits,size,entries,virtual_size,l1_cnt,l1_off,
 	clusters,tables,i,j,off,n;
@@ -41,15 +41,15 @@ I64 *DskInfo(I64 bytes)
   if (EndianU32(hdr[0])!=0x514649FB) return dsk_info;
   version=EndianU32(hdr[1]);bits=EndianU32(hdr[5]);
   virtual_size=EndianI64(q[3]);l1_cnt=EndianU32(hdr[9]);
-  l1_off=EndianI64(q[5]);
+  l1_off=EndianI64(q[5]);n=EndianU32(hdr[25]);size=1<<bits;entries=size/8;
   if (!(2<=version<=3)) DskFail("version");
   if (!(9<=bits<=21)) DskFail("cluster size");
-  size=1<<bits;entries=size/8;
   if (EndianI64(q[1])) DskFail("backing files require a standalone image");
   if (EndianU32(hdr[8])) DskFail("encrypted disk");
   if (!(512<=virtual_size<=0x1FFFFFFFFFFFFF) || virtual_size%512)
     DskFail("disk sector size");
-  if (version==3 && EndianI64(q[9])) DskFail("incompatible feature flags");
+  if (version==3 && (EndianI64(q[9]) || !(104<=n<=size) || n%8 || n>bytes))
+    DskFail("v3 feature flags or header length");
   clusters=(virtual_size+size-1)/size;
   tables=(clusters+entries-1)/entries;
   if (tables>l1_cnt || !(size<=l1_off<=bytes) ||
