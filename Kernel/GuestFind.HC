@@ -3,7 +3,6 @@
 #define HTT_GLBL_VAR	8
 #define HTT_CLASS	0x10
 #define HTT_FUN		0x40
-#define TASK_SIGNATURE_VAL	0x536B7354
 
 #define HASH_STR	8
 #define HASH_TYPE	16
@@ -149,16 +148,11 @@ I64 GuestTaskTbl(U64 task)
 }
 
 Bool GuestSymInit(U64 task)
-{//Finds Adam's table from task, else from any CTask in RAM.
+{//Finds Adam's table through the chain of the captured task's.
   I64 off;
   U64 a;
   sym_class_base=0;
   if (!(off=GuestTaskTbl(task)))
-    for (a=0;a<RAM_SIZE-16;a+=8)
-      if (GuestU32(a+8)==TASK_SIGNATURE_VAL && GuestU64(a)==a &&
-	    (off=GuestTaskTbl(a)))
-	break;
-  if (!off)
     return FALSE;
   sym_fun_exe=GuestMember("CHashFun","exe_addr");
   sym_fun_args=GuestMember("CHashFun","arg_cnt");

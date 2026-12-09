@@ -10,8 +10,8 @@ U8 *DskTmp(I64 size)
   return res+8;
 }
 
-U0 DskRelease(U8 *mark)
-{
+U0 DskRelease(U8 *mark=NULL)
+{//Frees scratch newer than mark.
   U8 *next;
   while (dsk_tmp!=mark) {
     next=*dsk_tmp(U8 **);
@@ -31,7 +31,7 @@ I64 DskClusOff(U64 entry,I64 size,I64 bytes,I64 zero)
 
 I64 *DskInfo(I64 bytes)
 {//Only image metadata crosses the host boundary. Disk bytes stay outside RAM.
-  U32 hdr[26];
+  U32 hdr[20];
   U64 *q=hdr,*l1,*l2;
   I64 version,bits,size,entries,virtual_size,l1_cnt,l1_off,
 	clusters,tables,i,j,off,n;
@@ -49,11 +49,7 @@ I64 *DskInfo(I64 bytes)
   if (EndianU32(hdr[8])) DskFail("encrypted disk");
   if (!(512<=virtual_size<=0x1FFFFFFFFFFFFF) || virtual_size%512)
     DskFail("disk sector size");
-  if (version==3) {
-    if (EndianI64(q[9])) DskFail("incompatible feature flags");
-    n=EndianU32(hdr[25]);
-    if (!(104<=n<=size) || n%8 || n>bytes) DskFail("header length");
-  }
+  if (version==3 && EndianI64(q[9])) DskFail("incompatible feature flags");
   clusters=(virtual_size+size-1)/size;
   tables=(clusters+entries-1)/entries;
   if (tables>l1_cnt || !(size<=l1_off<=bytes) ||
@@ -213,7 +209,7 @@ CWebFat *FatFindDir(I64 disk_size,U16 *path)
   }
 }
 
-I64 FatRead(I64 disk_size,U16 *path,U16 *filename)
+I64 FatRead(I64 disk_size,U16 *path,U16 *filename=NULL)
 {//A NULL filename lists the directory.
   CWebFat *fs=FatFindDir(disk_size,path);
   I64 pos=FatScan(fs,filename),clus,cnt,size;
@@ -251,11 +247,11 @@ U8 FatShortCh(I64 ch)
   return '_';
 }
 
-I64 *FatWrite(I64 disk_size,U16 *path,U16 *filename,U8 *src,I64 size)
-{//Every name gets long entries, so its short alias need only be valid.
+U0 FatWrite(I64 disk_size,U16 *path,U16 *filename,U8 *src,I64 size)
+{//Every name gets long entries. Its short alias is cut as V5.03's FATNameTo.
   CWebFat *fs=FatFindDir(disk_size,path);
-  I64 pos=FatScan(fs,filename),clus,first,i,j,n=0,dot=0,lfn,sum=0,
-	at,need,cnt,seq;
+  I64 pos=FatScan(fs,filename),clus,first=0,i,j,n=0,dot=0,lfn,sum=0,
+	at,cnt,seq;
   U8 short_name[11],*b;
   while (filename[n]) {
     if (filename[n]=='.') dot=n;
@@ -279,8 +275,7 @@ I64 *FatWrite(I64 disk_size,U16 *path,U16 *filename,U8 *src,I64 size)
     for (i=pos-32;i>=0 && fs->dir[i+11]==0xF;i-=32)
       fs->dir[i]=0xE5;
   }
-  need=MaxI64(1,(size+fs->clus_bytes-1)/fs->clus_bytes);
-  first=FatChainAdd(fs,need);
+  if (size) first=FatChainAdd(fs,(size+fs->clus_bytes-1)/fs->clus_bytes);
   for (i=at=0;i<fs->dir_size && i-at<=lfn*32;i+=32)
     if (fs->dir[i] && fs->dir[i]!=0xE5) at=i+32;
   if (at+lfn*32>=fs->dir_size) {
@@ -313,6 +308,4 @@ I64 *FatWrite(I64 disk_size,U16 *path,U16 *filename,U8 *src,I64 size)
   FatChainIO(fs,fs->dir_clus,fs->dir_size/fs->clus_bytes,fs->dir,TRUE);
   for (i=0;i<fs->fats;i++)
     DskSectorWrite(fs->fat_lba+i*fs->fat_size,fs->fat_size,fs->fat);
-  dsk_info[0]=first;dsk_info[1]=need;
-  return dsk_info;
 }

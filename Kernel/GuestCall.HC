@@ -42,8 +42,7 @@ I64 GuestCallPost(U64 fn,I64 argc,U64 argaddr,I64 budget)
   if (!fn || fn>=mem_size || !(0<=argc<=8) || argaddr>mem_size-argc*8)
     return -2;
   for (i=0;i<argc;i++) g_gc_args[i]=RdMem(argaddr+i*8,8);
-  g_gc_fn=fn;g_gc_argc=argc;g_gc_budget=budget;
-  if (budget<1000) g_gc_budget=1000;
+  g_gc_fn=fn;g_gc_argc=argc;g_gc_budget=MaxI64(budget,1000);
   g_gc_res=g_gc_err=0;
   g_gc_state=GC_PENDING;
   return GuestCallTry;

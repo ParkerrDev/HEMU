@@ -1,9 +1,6 @@
 #include "Cpu"
-#ifdef SMP_SNAP
-#include "SnapRegsSmp"
-#else
 #include "SnapRegs"
-#endif
+#include "Display"
 
 Bool g_names_ok;
 U64 g_inited,g_clock_line;
@@ -62,8 +59,6 @@ U0 CaptureInit()
   g_capture_text=CaptureAt(update,"GrUpdateTextModeText");
   video_image=guest.gr_image;
 }
-
-#include "Display"
 
 U0 HemuInit()
 {
