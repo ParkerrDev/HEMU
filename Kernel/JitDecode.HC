@@ -159,5 +159,5 @@ U0 JitStackOperand(CWasmBuf *f,I64 delta=0,I64 reg_num=4,I64 span=1)
 {
   JitRegRd(f,reg_num,8);
   if (delta) WasmImmOp(f,W_I64_ADD,delta);
-  WasmArg(f,W_LOCAL_SET,3);JitRamOperand(f,span);
+  WasmImmOp(f,W_I64_GT_U,JIT_MEM_SIZE-span);JitFaultExit(f);
 }
