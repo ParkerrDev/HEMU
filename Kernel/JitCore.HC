@@ -16,7 +16,7 @@ class CJitDecode
   I64 loop_cc,loop_fall,top_at,top_target,top_count;
   I64 reg_used,reg_dirty,fstack,fused,fdirty;
   Bool fcache,fx,x87,two,term,if_break,compare_head,top_loop,side_exit;
-  Bool no_top_loop,retry_fpr,flags_read,lazy_loop;
+  Bool no_top_loop,retry_fpr,flags_read,lazy_loop,no_join,joined;
 };
 
 CJitDecode jit_decode;
@@ -68,21 +68,26 @@ I64 JitDispatch()
 I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 {
   I64 attempt,byte,prefix;
-  Bool locked,pfx66,handled,no_top_loop=FALSE;
+  Bool locked,pfx66,handled,no_top_loop=FALSE,no_join=FALSE;
   CJitDecode *d=&jit_decode;
   CWasmBuf *f=&jit_work;
   jit_code_cnt=cnt;
   jit_host.span=0;jit_host.ins_cnt=0;
   if (cnt<0 || cnt>JIT_CODE_SIZE) return 0;
-  for (attempt=0;attempt<3;attempt++) {
+  for (attempt=0;attempt<4;attempt++) {
     jit_bad_code=FALSE;
     jit_flag_cnt=0;jit_local_next=JIT_FIRST_LOCAL;
     MemSet(d,0,sizeof(CJitDecode));d->fcache=!no_fpr_cache;
     d->rip=d->i=rip;d->loop_cc=d->top_at=-1;
-    d->no_top_loop=no_top_loop;
+    d->no_top_loop=no_top_loop;d->no_join=no_join;jit_join_cnt=0;
     jit_segment_cnt=1;jit_segments[0].start=rip;jit_segments[0].at=0;
     f->cnt=0;
     while (d->n<400) {
+      while (jit_join_cnt && jit_joins[jit_join_cnt-1].target<=d->i)
+	if (!JitJoinClose(f)) {
+	  no_join=TRUE;
+	  goto jit_retry;
+	}
       d->j=d->i;
       d->rex=0;d->two=FALSE;d->rep=0;locked=FALSE;pfx66=FALSE;
       d->seg=0;
@@ -127,9 +132,9 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
       //An early exit must expose precisely its executed prefix. Time reads
       //and interrupt changes likewise need to return to the device scheduler.
       if (d->top_at>=0 && (d->side_exit || d->x87 || d->fx || d->if_break ||
-            d->two && d->op==0x31 || !d->two && d->op==0xFA)) {
-        no_top_loop=TRUE;
-        goto jit_retry;
+	    d->two && d->op==0x31 || !d->two && d->op==0xFA)) {
+	no_top_loop=TRUE;
+	goto jit_retry;
       }
       if (d->retry_fpr) {
 	no_fpr_cache=TRUE;
@@ -141,6 +146,10 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
     }
     if (d->top_at>=0 && !d->top_loop) {
       no_top_loop=TRUE;
+      goto jit_retry;
+    }
+    if (jit_join_cnt) { //The block ended before a join.
+      no_join=TRUE;
       goto jit_retry;
     }
     if (jit_bad_code) return 0; //A truncated input can grow.
@@ -157,7 +166,7 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
       goto jit_retry;
     }
     //Both loops can exit before the first write to a cached register.
-    if (d->top_loop || d->rep) d->reg_used|=d->reg_dirty;
+    if (d->top_loop || d->rep || d->joined) d->reg_used|=d->reg_dirty;
     JitFinish(f);
     if (f->cnt>WASM_BUF_SIZE) return 0;
     JitModule(f);

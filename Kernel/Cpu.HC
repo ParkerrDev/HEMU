@@ -11,7 +11,7 @@ I64 g_desk_ready,g_desk_seq,g_present_seq;
 U64 g_capture_rip,g_capture_text;
 U64 g_jit_on; //A JIT host sets it after wiring __jit_*.
 #include "JitSlot"
-CJitSlot g_jit_slots[65536];
+CJitSlot g_jit_slots[JIT_SLOTS_NUM];
 U8 g_capture_gate[65536];
 U64 g_badop;
 U64 cr0,cr3,cr4,g_cs,g_ss,idtr_base,idtr_limit,gdtr_base,gdtr_limit;
@@ -569,7 +569,7 @@ I64 JitCacheCompile(I64 pc)
 {
   I64 cnt=__jit_compile(pc);
   CJitSlot *s=&g_jit_slots[JitSlotNum(pc)];
-  s->page=pc>>16;s->state=JIT_BOUND+cnt;
+  s->page=JitSlotPage(pc);s->state=JIT_BOUND+cnt;
   return cnt;
 }
 

@@ -4,20 +4,20 @@ import I64 RenderTry();
 import I64 JitBlockCnt(I64 rip);
 
 U0 JitChainForget(CJitSlot *slots,U64 *counts,I64 rip)
-{//Saved engines use separate 64-bit tag and count arrays.
-  I64 i=JitSlotNum(rip);
+{//Saved engines keep 64-bit tags and counts in 65536 slots by the old fold.
+  I64 i=(rip^rip>>16)&0xFFFF;
   U64 *tags=slots;
   if (counts) {
     if (tags[i]==rip) counts[i]=-1;
   } else if (slots) {
-    slots+=i;
-    if (slots->state && slots->page==rip>>16) slots->state=JIT_BOUND-1;
+    slots+=JitSlotNum(rip);
+    if (slots->state && slots->page==JitSlotPage(rip)) slots->state=JIT_BOUND-1;
   }
 }
 
 I64 JitChainRun(U32 *pc,CJitSlot *slots,U64 *counts,U8 *fast,U8 *gate,I64 request)
 {//Run whole blocks within the device budget. A negative budget stops after IF changes.
-  I64 limit=request<<32>>32,rip,slot,result,stop=0;
+  I64 limit=request<<32>>32,rip,slot,result,stop=0,i;
   U64 count,remaining;
   I64 (*block)(I64 budget);
   U32 *pcs=slots;
@@ -34,8 +34,9 @@ I64 JitChainRun(U32 *pc,CJitSlot *slots,U64 *counts,U8 *fast,U8 *gate,I64 reques
       rip=*pc;
       slot=JitSlotNum(rip);
 #ifdef JIT_LEGACY
-      if (pcs[slot*2]!=rip) break;
-      count=counts[slot];
+      i=(rip^rip>>16)&0xFFFF;
+      if (pcs[i*2]!=rip) break;
+      count=counts[i];
 #endif
 #ifdef JIT_PACKED
       count=JitSlotCnt(slots+slot,rip);

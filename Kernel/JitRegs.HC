@@ -3,6 +3,8 @@
 #define JIT_FSP_LOCAL 35
 #define JIT_FPC 37
 #define JIT_VALUE 15
+#define JIT_SKIP 7 //Instructions joined branches skipped.
+#define JIT_BASE 8 //A loop's instructions before this iteration.
 #define JIT_FVALUE 36
 
 #define HEMU_JIT

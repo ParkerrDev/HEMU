@@ -3,32 +3,80 @@ class CJitSegment
   I64 start,at,guard;
 };
 
-CJitSegment jit_segments[8];
+CJitSegment jit_segments[8]; //A start of -1 marks the top loop's exit.
 I64 jit_segment_cnt;
+
+U0 JitSegment(CWasmBuf *f,I64 start,I64 done)
+{//Guard the bytes from start to the next segment, which a store may change.
+  CJitSegment *segment=&jit_segments[jit_segment_cnt++];
+  segment->start=start;segment->at=f->cnt;
+  JitExit(f,start,done,TRUE); //Insert the guard at JitFinish.
+}
+
+class CJitJoin
+{
+  I64 target,n,at;
+};
+
+CJitJoin jit_joins[4];
+I64 jit_join_cnt;
+
+Bool JitJoinOpen(CWasmBuf *f,I64 cc,I64 target,I64 fall)
+{//A short forward branch skips to its join in one wasm block, not a side exit.
+  CJitDecode *d=&jit_decode;
+  CJitJoin *j=&jit_joins[jit_join_cnt];
+  if (d->no_join || jit_join_cnt>=4 || jit_segment_cnt>6 || target-fall>255 ||
+	jit_join_cnt && target>jit_joins[jit_join_cnt-1].target)
+    return FALSE;
+  d->joined=TRUE;j->target=target;j->n=d->n+1;jit_join_cnt++;
+  JitMaterialize(f);
+  WasmArg(f,W_BLOCK,0x40);JitCond(f,cc);WasmArg(f,W_IF,0x40);
+  WasmArg(f,W_LOCAL_GET,JIT_SKIP);WasmI64(f,0);j->at=f->cnt-1;
+  WasmByte(f,W_I64_ADD);WasmArg(f,W_LOCAL_SET,JIT_SKIP);
+  WasmArg(f,W_BR,1);WasmByte(f,W_END);
+  JitSegment(f,fall,d->n+1);
+  return TRUE;
+}
+
+Bool JitJoinClose(CWasmBuf *f)
+{//Both paths meet with flags written. The taken one skipped k instructions.
+  CJitDecode *d=&jit_decode;
+  CJitJoin *j=&jit_joins[--jit_join_cnt];
+  I64 k=d->n-j->n;
+  if (j->target!=d->i || k>63 || d->x87) return FALSE;
+  JitMaterialize(f);WasmByte(f,W_END);
+  if (j->at<WASM_BUF_SIZE) f->data[j->at]=k;
+  if (jit_segments[jit_segment_cnt-1].start<d->i) {
+    if (jit_segment_cnt>=8) return FALSE;
+    JitSegment(f,d->i,d->n);
+  }
+  return TRUE;
+}
 
 U0 JitBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
 {
   CJitDecode *d=&jit_decode;
   CJitSegment *segment;
-  if (d->top_at<0 && target>fall) {
-    if (!d->no_top_loop && d->n==1 && d->compare_head) {
+  if (target>fall) {
+    if (d->top_at<0 && !d->no_top_loop && d->n==1 && d->compare_head) {
       JitMaterialize(f);JitCond(f,cc);WasmArg(f,W_IF,0x40);
       d->top_at=f->cnt;d->top_target=target;d->top_count=d->n+1;
+      segment=&jit_segments[jit_segment_cnt++];
+      segment->start=-1;segment->at=f->cnt;
       WasmByte(f,W_END);
       return;
     }
-    if (jit_segment_cnt<8) {
+    if (JitJoinOpen(f,cc,target,fall)) return;
+    if (d->top_at<0 && jit_segment_cnt<8) {
       d->side_exit=TRUE;JitPendingCond(f,cc);
       WasmArg(f,W_IF,0x40);JitExit(f,target,d->n+1);
-      segment=&jit_segments[jit_segment_cnt++];
-      segment->start=fall;segment->at=f->cnt;
-      JitExit(f,fall,d->n+1,TRUE); //Insert the fall-through guard at JitFinish.
+      JitSegment(f,fall,d->n+1);
       return;
     }
   }
   if (target==d->rip) {
     d->lazy_loop=!d->flags_read && !d->side_exit &&
-          JitFlagFind(0x40) && (cc==4 || cc==5);
+	  JitFlagFind(0x40) && (cc==4 || cc==5);
     if (!d->lazy_loop) JitMaterialize(f);
     d->loop_cc=cc;d->loop_fall=fall;
   } else {
@@ -59,6 +107,7 @@ U0 JitCount(CWasmBuf *f,I64 prefix=0)
 {
   WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_MUL,jit_decode.n);
   if (prefix) WasmImmOp(f,W_I64_ADD,prefix);
+  JitSkip(f);
 }
 
 U0 JitAnother(CWasmBuf *f)
@@ -82,13 +131,17 @@ U0 JitLoopRip(CWasmBuf *f)
 
 U0 JitFinish(CWasmBuf *f)
 {
-  I64 k,entry_end;
+  I64 k,next,entry_end;
   CJitSegment *segment;
   Bool loop=jit_decode.top_loop || jit_decode.loop_cc>=0;
   if (loop) {
     jit_local_next++; //Keep the budget while local zero holds arithmetic operands.
     WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_ADD,1);
     WasmArg(f,W_LOCAL_SET,4);
+    if (jit_decode.joined) {
+      WasmArg(f,W_LOCAL_GET,JIT_BASE);WasmImmOp(f,W_I64_ADD,jit_decode.n);
+      WasmArg(f,W_LOCAL_SET,JIT_BASE);
+    }
     JitCodeGuard(f,jit_decode.rip,jit_decode.i);
     if (jit_decode.lazy_loop) JitWriteFlags(f);
     JitLoopRip(f);JitCacheRegs(f);
@@ -111,29 +164,32 @@ U0 JitFinish(CWasmBuf *f)
       JitMaterialize(f);WasmI32(f,jit_host.rip_addr);
       WasmI64(f,jit_decode.i);WasmMem(f,W_I64_STORE);
     }
-    JitCacheRegs(f);WasmI64(f,jit_decode.n|jit_decode.if_break<<30);
+    JitCacheRegs(f);WasmI64(f,jit_decode.n|jit_decode.if_break<<30);JitSkip(f);
   }
   //The module interleaves these entry guards with the original body slices.
   for (k=0;k<jit_segment_cnt;k++) {
-    segment=&jit_segments[k];
-    entry_end=jit_decode.i;
-    if (k+1<jit_segment_cnt) entry_end=segment[1].start;
-    segment->guard=f->cnt;JitCodeGuard(f,segment->start,entry_end);
+    segment=&jit_segments[k];segment->guard=f->cnt;
+    if (segment->start<0) { //The top loop's exit.
+      WasmI32(f,jit_host.rip_addr);WasmI64(f,jit_decode.top_target);
+      WasmMem(f,W_I64_STORE);JitCacheRegs(f);
+      JitCount(f,jit_decode.top_count);WasmByte(f,W_RETURN);
+    } else {
+      entry_end=jit_decode.i;
+      for (next=k+1;next<jit_segment_cnt;next++)
+	if (jit_segments[next].start>=0) {
+	  entry_end=jit_segments[next].start;
+	  break;
+	}
+      JitCodeGuard(f,segment->start,entry_end);
+    }
     if (!k) {
       WasmI64(f,jit_decode.rip);WasmArg(f,W_CALL,JIT_CALL_CodeChanged);
       WasmI64(f,0);WasmByte(f,W_RETURN);WasmByte(f,W_END);
       JitCacheRegs(f,TRUE);
       if (loop) {
-        WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_SET,jit_local_next-1);
-        WasmArg(f,W_LOOP,0x40);
+	WasmArg(f,W_LOCAL_GET,0);WasmArg(f,W_LOCAL_SET,jit_local_next-1);
+	WasmArg(f,W_LOOP,0x40);
       }
     }
-  }
-  if (jit_decode.top_loop) {
-    segment=&jit_segments[jit_segment_cnt++];
-    segment->at=jit_decode.top_at;segment->guard=f->cnt;
-    WasmI32(f,jit_host.rip_addr);WasmI64(f,jit_decode.top_target);
-    WasmMem(f,W_I64_STORE);JitCacheRegs(f);
-    JitCount(f,jit_decode.top_count);WasmByte(f,W_RETURN);
   }
 }

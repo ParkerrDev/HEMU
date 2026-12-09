@@ -123,6 +123,14 @@ U0 JitPendingCond(CWasmBuf *f,I64 cc)
   JitMaterialize(f);JitCond(f,cc);
 }
 
+U0 JitSkip(CWasmBuf *f,Bool base=FALSE)
+{//Subtract what joined branches skipped. Exits add a loop's past iterations.
+  if (jit_decode.joined) {
+    if (base) {WasmArg(f,W_LOCAL_GET,JIT_BASE);WasmByte(f,W_I64_ADD);}
+    WasmArg(f,W_LOCAL_GET,JIT_SKIP);WasmByte(f,W_I64_SUB);
+  }
+}
+
 U0 JitExit(CWasmBuf *f,I64 rip,I64 done,Bool invalidate=FALSE)
 {//Write the completed prefix and return from the translated block.
   JitWriteFlags(f);
@@ -130,7 +138,7 @@ U0 JitExit(CWasmBuf *f,I64 rip,I64 done,Bool invalidate=FALSE)
   if (invalidate) {
     WasmI64(f,jit_decode.rip);WasmArg(f,W_CALL,JIT_CALL_CodeChanged);
   }
-  WasmI64(f,done);WasmByte(f,W_RETURN);WasmByte(f,W_END);
+  WasmI64(f,done);JitSkip(f,TRUE);WasmByte(f,W_RETURN);WasmByte(f,W_END);
 }
 
 U0 JitFaultExit(CWasmBuf *f)
