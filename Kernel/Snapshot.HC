@@ -73,7 +73,7 @@ U0 HemuInit()
   mem[g_gc_sentinel]=0xF4;
   DevRst;
   SetSnapRegs;
-  if (g_names_ok=GuestNamesFind(g_cpu_st[0].f_msr_fsbase) && GuestRasterFind()) {
+  if (g_names_ok=GuestNamesFind(g_cpu_st[0].f_msr_fsbase) && GuestRasterFind) {
     hpet_freq=GuestU64(guest.hpet_freq);
     //RAM-only captures omit device registers. Resume their display epoch
     //so outstanding tS deadlines remain meaningful.
@@ -100,16 +100,16 @@ U0 HemuInit()
 U0 GuestCacheDrop()
 {//Disk replacement can arrive while the guest is paused. A null drive
 //makes the next disk lookup miss without disturbing the guest's LRU links.
-  I64 next=GuestMember("CCacheBlk","next_lru"),dv=GuestMember("CCacheBlk","dv"),
-	count=0;
-  U64 slot=GuestVarMember("blkdev","CBlkDevGlbls","cache_ctrl"),root,p,size;
-  if (!slot || next<0 || dv<0) return;
-  root=GuestU64(slot);
-  size=MaxI64(next,dv)+8;
-  if (!RenderRange(root,next+8)) return;
-  for (p=GuestU64(root+next);p!=root && count++<0x100000;p=GuestU64(p+next)) {
-    if (!RenderRange(p,size)) break;
-    *(mem+p+dv)(U64 *)=0;
+  I64 of[2],slot,count=0;
+  U64 root,p;
+  if (!GuestMembersGet("CCacheBlk","next_lru\0dv\0",of) ||
+	!GuestMembersGet("CBlkDevGlbls","cache_ctrl\0",&slot,"blkdev"))
+    return;
+  root=p=GuestU64(slot);
+  if (!RenderRange(root,of[0]+8)) return;
+  while ((p=GuestU64(p+of[0]))!=root && count++<0x100000) {
+    if (!RenderRange(p,MaxI64(of[0],of[1])+8)) break;
+    *(mem+p+of[1])(U64 *)=0;
   }
 }
 

@@ -7,11 +7,11 @@ I64 kvm_dc_body,kvm_hpet_freq,kvm_ns0,kvm_vga_idx;
 
 Bool KvmDevicesInit(U64 task)
 {//The RAM capture has no HPET counter. Resume the last screen refresh's epoch.
-  U64 drvs,drv;
-  I64 off;
+  U64 drv;
+  I64 drvs,off;
   F64 refresh;
   if (!GuestNamesFind(task) || (kvm_dc_body=GuestMember("CDC","body"))<0) return FALSE;
-  drvs=GuestVarMember("blkdev","CBlkDevGlbls","let_to_drv");
+  GuestMembersGet("CBlkDevGlbls","let_to_drv\0",&drvs,"blkdev",FALSE);
   off=GuestMember("CDrv","dv_signature");
   if (!guest.ms_irq || !drvs || off<0 || !guest.gr_dc1 || !guest.gr_zoomed_dc || !guest.gr_zoom ||
 	!guest.hpet_initial || !(kvm_hpet_freq=GuestU64(guest.hpet_freq))) return FALSE;
