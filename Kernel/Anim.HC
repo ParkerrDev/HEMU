@@ -25,7 +25,6 @@ U0 Main()
   I64 i;
   if (!g_inited) {
     InitMem(4194304);
-    Reset();
     for (i = 0; i < 74; i++) mem[0x1000 + i] = kernel[i];
     g_inited = 1; g_t = 0;
   }

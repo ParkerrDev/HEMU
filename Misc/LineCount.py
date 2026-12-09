@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 entries = ("Kernel/Snapshot.HC", "Kernel/JitCore.HC", "Kernel/DiskHost.HC",
            "Linux/HEMU.CPP")
 # These run inside HEMU or exercise it. If the machine includes one, count it.
-fixtures = {"Kernel/Anim.HC", "Kernel/Boot.HC", "Kernel/Test.HC"}
+fixtures = {"Kernel/Anim.HC", "Kernel/Boot.HC", "Kernel/CpuRst.HC", "Kernel/Test.HC"}
 guest_apps = {"Kernel/GuestWin.HC"}
 includes = re.compile(rb'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.M)
 seen = set()

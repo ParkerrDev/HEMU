@@ -27,7 +27,6 @@ U0 Main()
 {
   I64 i, ok;
   InitMem(4194304);
-  Reset();
   for (i = 0; i < 114; i++) mem[0x1000 + i] = kernel[i];
   reg[7] = FB;                                   // RDI = framebuffer (System V arg1)
   mem[0x4000] = 0xF4;                            // HLT at the return sentinel

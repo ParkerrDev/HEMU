@@ -1,4 +1,5 @@
 #include "Cpu"
+#include "CpuRst"
 
 U0 Load(U8 *p,I64 size,U64 addr)
 {

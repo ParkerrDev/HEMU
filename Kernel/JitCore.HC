@@ -1,8 +1,7 @@
 class CJitHost
-{//Twenty-four words shared with the host.
+{//Words shared with the host, which reads them by index.
   I64 reg,rfl,rip_addr,gbase,fs,gs,tsc,cw,xmm_lo,xmm_hi,fpr,fsp,sw,
-	shared,rip_table,count_table,fast,gate,render,reserved,
-	span,ins_cnt,miss,pad;
+	shared,span,ins_cnt;
 } jit_host;
 #include "JitWasm"
 #include "JitLink.HH"
@@ -17,7 +16,7 @@ class CJitDecode
   I64 loop_cc,loop_fall,top_at,top_target,top_count;
   I64 reg_used,reg_dirty,fstack,fused,fdirty;
   Bool fcache,fx,x87,two,term,if_break,compare_head,top_loop,side_exit;
-  Bool no_top_loop,no_loop,retry_fpr,flags_read,lazy_loop;
+  Bool no_top_loop,retry_fpr,flags_read,lazy_loop;
 };
 
 CJitDecode jit_decode;
@@ -48,14 +47,6 @@ U8 *JitOutput()
   return jit_module.data;
 }
 
-I64 JitSlotRip(I64 rip)
-{
-  I64 slot=JitSlotNum(rip),page=jit_slots[slot].page;
-  if (!jit_slots[slot].state) return -1;
-  slot^=page;
-  return page<<16|slot;
-}
-
 U0 JitReset()
 {
   MemSet(jit_slots,0,sizeof(jit_slots));
@@ -74,22 +65,21 @@ I64 JitDispatch()
   return jit_module.cnt;
 }
 
-I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE,
-      Bool no_top_loop=FALSE,Bool no_loop=FALSE,Bool no_rep=FALSE)
+I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 {
   I64 attempt,byte,prefix;
-  Bool locked,pfx66,handled;
+  Bool locked,pfx66,handled,no_top_loop=FALSE;
   CJitDecode *d=&jit_decode;
   CWasmBuf *f=&jit_work;
   jit_code_cnt=cnt;
-  jit_host.span=0;jit_host.ins_cnt=0;jit_host.miss=-1;
+  jit_host.span=0;jit_host.ins_cnt=0;
   if (cnt<0 || cnt>JIT_CODE_SIZE) return 0;
   for (attempt=0;attempt<3;attempt++) {
     jit_bad_code=FALSE;
     jit_flag_cnt=0;jit_local_next=JIT_FIRST_LOCAL;
     MemSet(d,0,sizeof(CJitDecode));d->fcache=!no_fpr_cache;
     d->rip=d->i=rip;d->loop_cc=d->top_at=-1;
-    d->no_top_loop=no_top_loop;d->no_loop=no_loop;
+    d->no_top_loop=no_top_loop;
     jit_segment_cnt=1;jit_segments[0].start=rip;jit_segments[0].at=0;
     f->cnt=0;
     while (d->n<400) {
@@ -104,8 +94,8 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE,
 	  else d->seg=jit_host.gs;
 	  if (!d->seg) d->seg=-1; //This host did not provide the segment base.
 	}
-	else if (byte==0xF3 && !no_rep) d->rep=1;
-	else if (byte==0xF2 && !no_rep) d->rep=2;
+	else if (byte==0xF3) d->rep=1;
+	else if (byte==0xF2) d->rep=2;
 	else if (byte==0xF0) locked=TRUE;
 	else if (byte==0x2E || byte==0x36 || byte==0x3E || byte==0x26) {}
 	else if (0x40<=byte<=0x4F) {
@@ -142,11 +132,7 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE,
 	no_fpr_cache=TRUE;
 	goto jit_retry;
       }
-      if (!handled || jit_bad_code) {
-	jit_host.miss=d->op;
-	if (d->two) jit_host.miss|=0x100;
-	break;
-      }
+      if (!handled || jit_bad_code) break;
       d->i=d->j;d->n++;
       if (d->term) break;
     }

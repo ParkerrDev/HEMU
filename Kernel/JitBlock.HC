@@ -11,7 +11,7 @@ U0 JitBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
   CJitDecode *d=&jit_decode;
   CJitSegment *segment;
   if (d->top_at<0 && target>fall) {
-    if (!d->no_top_loop && !d->no_loop && d->n==1 && d->compare_head) {
+    if (!d->no_top_loop && d->n==1 && d->compare_head) {
       JitMaterialize(f);JitCond(f,cc);WasmArg(f,W_IF,0x40);
       d->top_at=f->cnt;d->top_target=target;d->top_count=d->n+1;
       WasmByte(f,W_END);
@@ -26,7 +26,7 @@ U0 JitBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
       return;
     }
   }
-  if (target==d->rip && !d->no_loop) {
+  if (target==d->rip) {
     d->lazy_loop=!d->flags_read && !d->side_exit &&
           JitFlagFind(0x40) && (cc==4 || cc==5);
     if (!d->lazy_loop) JitMaterialize(f);

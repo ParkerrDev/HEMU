@@ -15,7 +15,7 @@ U8 g_capture_gate[65536];
 U64 g_badop;
 // system state: control regs, descriptor tables, MSRs, TSC, code/stack segments
 U64 cr0, cr2, cr3, cr4, cr8, g_cs, g_ss; U64 idtr_base, idtr_limit, gdtr_base, gdtr_limit;
-U64 msr_efer, msr_star, msr_lstar, msr_sfmask, msr_kgsbase, msr_apic;   // msr_fsbase/msr_gsbase moved into CCpuState (per-core)
+U64 msr_efer,msr_apic;
 #include "Dev"
 
 #define F_CF 0x0001
@@ -196,12 +196,8 @@ U64 *MsrPtr(U32 index)
 {
   if (index==0x1B) return &msr_apic;
   if (index==0xC0000080) return &msr_efer;
-  if (index==0xC0000081) return &msr_star;
-  if (index==0xC0000082) return &msr_lstar;
-  if (index==0xC0000084) return &msr_sfmask;
   if (index==0xC0000100) return &msr_fsbase;
   if (index==0xC0000101) return &msr_gsbase;
-  if (index==0xC0000102) return &msr_kgsbase;
   return NULL;
 }
 #include "CpuId"
@@ -710,10 +706,4 @@ U0 Run(I64 maxi)
   }
   if (g_win_surface) halted=4;
   g_win_run=FALSE;
-}
-
-U0 Reset()
-{
-  I64 i; DevRst; for (i = 0; i < 16; i++) reg[i] = 0; rip = 0; rfl = 0; halted = 0; icount = 0; g_badop = 0; reg[4] = 0x100000; cr0 = 0; cr2 = 0; cr3 = 0; cr4 = 0; cr8 = 0; g_cs = 0x08; g_ss = 0x10; idtr_base = 0; idtr_limit = 0; gdtr_base = 0; gdtr_limit = 0; tsc = 0;
-  for (i = 0; i < 16; i++) { xmm_lo[i] = 0; xmm_hi[i] = 0; }
 }

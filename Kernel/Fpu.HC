@@ -160,7 +160,7 @@ Bool FpuMem(I64 op,I64 sub)
 Bool FpuD9(I64 byte)
 {//Fixed x87 opcodes D9 D0 through D9 FF.
   I64 exp;
-  F64 x=FPU_ST0,y,log2e=0x3FF71547652B82FE(F64);
+  F64 x=FPU_ST0,y,log2e=fpu_const[2](F64);
   switch (byte) {
     case 0xD0: break; //FNOP.
     case 0xE0: FPU_ST0=-x; break;
