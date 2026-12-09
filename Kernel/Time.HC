@@ -1,6 +1,3 @@
-//A frame distributes elapsed nanoseconds over its instructions. The HPET
-//uses the captured frequency; the PIT counts at the crystal frequency.
-
 #define NS_SEC		1000000000
 #define PIT_FREQ	1193182 //The PIT's crystal, in Hz.
 
@@ -32,10 +29,9 @@ U0 TimeFrame(I64 ns,I64 n)
 
 U0 TimeRst()
 {//Reset devices before loading a machine's saved clocks and registers.
-  tsc=hpet_ctr=hpet_frac=0;
+  tsc=hpet_ctr=hpet_frac=pit_counter=pit_frac=0;
   hpet_freq=100000000;
   MemSet(pit,0,sizeof(pit));
-  pit_counter=pit_frac=0;
   pit_latch=-1;
   pit_rlo=TRUE;
   TimeFrame(0,0);

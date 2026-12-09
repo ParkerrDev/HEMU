@@ -9,32 +9,22 @@ U0 VgaPaletteSend(I64 i)
 }
 
 U0 VgaPaletteInit()
-{
-  I64 i,j,bright,gun;
+{//The EGA colors, with brown for dark yellow.
+  I64 i,j;
   for (i=0;i<16;i++) {
-    bright=i>>3;
-    for (j=0;j<3;j++) {
-      gun=i>>(2-j)&1;
-      vga_dac[i*3+j]=gun*42+bright*21;
-    }
-    if (i==6) vga_dac[i*3+1]=21;
+    for (j=0;j<3;j++)
+      vga_dac[i*3+j]=(i>>(2-j)&1)*42+i/8*21;
+    if (i==6) vga_dac[19]=21;
     VgaPaletteSend(i);
   }
   vga_read_pos=vga_write_pos=0;
 }
 
-I64 VgaRead(I64 port)
-{
-  I64 v;
-  switch (port) {
-    case 0x3C6: return 255;
-    case 0x3C8: return vga_write_pos/3;
-    case 0x3C9:
-      v=vga_dac[vga_read_pos];
-      vga_read_pos=(vga_read_pos+1)%768;
-      return v;
-  }
-  return 0;
+I64 VgaRead()
+{//V5.03 reads only the DAC's data port.
+  I64 v=vga_dac[vga_read_pos];
+  vga_read_pos=(vga_read_pos+1)%768;
+  return v;
 }
 
 U0 VgaWrite(I64 port,I64 v)
@@ -46,6 +36,6 @@ U0 VgaWrite(I64 port,I64 v)
       vga_dac[vga_write_pos]=v&63;
       vga_write_pos=(vga_write_pos+1)%768;
       if (vga_write_pos && vga_write_pos<=48 && !(vga_write_pos%3))
-        VgaPaletteSend(vga_write_pos/3-1);
+	VgaPaletteSend(vga_write_pos/3-1);
   }
 }

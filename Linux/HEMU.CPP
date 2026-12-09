@@ -35,6 +35,8 @@ typedef bool Bool;
 #define TRUE		1
 #define FALSE		0
 #define NS_SEC		1000000000
+#define PIT_FREQ	1193182
+#define MMIO_HPET	0xFED00000
 #define SCRN_W		640
 #define SCRN_H		480
 #define PLANE_SIZE	(SCRN_W*SCRN_H/8)
@@ -509,7 +511,7 @@ U0 *CoreTask(U0 *arg)
 	  v=0;memcpy(&v,data,run->io.size);
 	  KvmPortOut(run->io.port,v,run->io.size);
 	} else {
-	  v=KvmPortIn(run->io.port,run->io.size);
+	  v=IsaIn(run->io.port,run->io.size);
 	  memcpy(data,&v,run->io.size);
 	}
     } else if (run->exit_reason==KVM_EXIT_MMIO) {

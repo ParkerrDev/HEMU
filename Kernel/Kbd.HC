@@ -13,12 +13,8 @@ Bool kbd_repeat;
 
 U0 KbdRst()
 {//The stock snapshot's HomeLocalize selected KbdTypeMatic(0).
-  ms_left=0;
-  ps2qh=ps2qt=ms_next=cfg_next=0;
-  kbd_qh=kbd_qt=0;
-  kbd_cmd=kbd_type=kbd_prefix=kbd_pause=0;
-  kbd_repeat_key=kbd_repeat_ns=0;
-  kbd_repeat=FALSE;
+  ms_left=ps2qh=ps2qt=ms_next=cfg_next=kbd_qh=kbd_qt=kbd_cmd=kbd_type=
+	kbd_prefix=kbd_pause=kbd_repeat_key=kbd_repeat_ns=kbd_repeat=0;
 }
 
 U0 KeyPut(I64 sc)
@@ -111,41 +107,24 @@ I64 KbdStatus()
 }
 
 U0 KbdOut(I64 port,I64 v)
-{
+{//The commands V5.03's keyboard and mouse drivers send.
   if (port==0x64) {
     if (v==0xD4) ms_next=TRUE;
     else if (v==0x20) Ps2Resp(0x47,FALSE);
     else if (v==0x60) cfg_next=TRUE;
-    else if (v==0xA9 || v==0xAB) Ps2Resp(0,FALSE);
-    else if (v==0xAA) Ps2Resp(0x55,FALSE);
-    return;
-  }
-  if (cfg_next) {
+  } else if (cfg_next)
     cfg_next=FALSE;
-    return;
-  }
-  if (ms_next) {
+  else if (ms_next) {
     ms_next=FALSE;
     Ps2Resp(0xFA,TRUE);
-    if (v==0xFF) {
-      Ps2Resp(0xAA,TRUE);
-      Ps2Resp(0,TRUE);
-    } else if (v==0xF2)
-      Ps2Resp(0,TRUE);
-    return;
-  }
-  Ps2Resp(0xFA,FALSE);
-  if (kbd_cmd) {
-    if (kbd_cmd==0xF3) {
+    if (v==0xFF) Ps2Resp(0xAA,TRUE);
+    if (v==0xFF || v==0xF2) Ps2Resp(0,TRUE);
+  } else {
+    Ps2Resp(0xFA,FALSE);
+    if (kbd_cmd) {
       kbd_type=v&0x7F;
       kbd_repeat_ns=KbdDeadline();
     }
-    kbd_cmd=0;
-  } else if (v==0xF3 || v==0xED)
-    kbd_cmd=v;
-  else if (v==0xFF) {
-    kbd_repeat_key=0;
-    kbd_type=0x2B;
-    Ps2Resp(0xAA,FALSE);
+    kbd_cmd=!kbd_cmd && v==0xF3; //Typematic takes one more byte.
   }
 }

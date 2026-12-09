@@ -6,7 +6,7 @@ U64 IsaIn(I64 port,I64 size)
     case 0x71: return RtcRead(rtc_idx);
     case 0x1F0: return AtaData(size);
     case 0x1F7: return 0x40|(ata_left!=0)<<3;
-    case 0x3C6: case 0x3C8: case 0x3C9: return VgaRead(port);
+    case 0x3C9: return VgaRead();
   }
   return 0;
 }
