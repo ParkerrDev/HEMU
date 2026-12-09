@@ -336,9 +336,6 @@ Bool JitIntOp(CWasmBuf *f)
 	JitRegWr(f,0,size);WasmArg(f,W_LOCAL_GET,1);JitRegWr(f,2,size);
       }
     }
-  } else if (op==0x98) {
-    width=szv/2;
-    JitRegRd(f,0,width);JitSign(f,width);JitRegWr(f,0,szv);
   } else if (op==0x99) {
     JitRegRd(f,0,szv);JitSign(f,szv);
     WasmImmOp(f,W_I64_SHR_S,63);JitRegWr(f,2,szv);

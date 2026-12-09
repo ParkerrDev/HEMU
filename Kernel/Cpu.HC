@@ -1,20 +1,20 @@
-#include "Host"                  // the host contract: every import hemu makes (see Host.HC)
-#include "Core"                  // per-core CPU state + SMP/guest-call scaffolding shared by every entry
+#include "Host" //Every import HEMU makes.
+#include "Core" //Per-core CPU state.
 
-U8 *mem;                            // guest RAM (MAlloc'd so the snapshot can use 100s of MB)
-U64 mem_size;                       // bytes of guest RAM; anything >= this is MMIO (LAPIC/HPET/IOAPIC)
-U8 g_pfx[256];                       // prefix-byte lookup (1 = legacy prefix) - skips an 11-way compare per instr
+U8 *mem; //Guest RAM. An address at or past mem_size is MMIO.
+U64 mem_size;
+U8 g_pfx[256]; //Legacy prefix bytes.
 #include "Sym" //HEMU finds what it needs in the guest by name.
 
-U8 *g_desk;                          // last COMPLETE frame (desktop + the OS's own cursor), captured tear-free
-I64 g_desk_ready,g_desk_seq,g_present_seq; U64 g_capture_rip,g_capture_text;
-U64 g_jit_on;                        // 0 = pure interpreter (zero-init; a JIT host sets it 1 after wiring __jit_*).
+U8 *g_desk; //The last complete frame, with the guest's own cursor.
+I64 g_desk_ready,g_desk_seq,g_present_seq;
+U64 g_capture_rip,g_capture_text;
+U64 g_jit_on; //A JIT host sets it after wiring __jit_*.
 #include "JitSlot"
 CJitSlot g_jit_slots[65536];
 U8 g_capture_gate[65536];
 U64 g_badop;
-// system state: control regs, descriptor tables, MSRs, TSC, code/stack segments
-U64 cr0, cr2, cr3, cr4, cr8, g_cs, g_ss; U64 idtr_base, idtr_limit, gdtr_base, gdtr_limit;
+U64 cr0,cr3,cr4,g_cs,g_ss,idtr_base,idtr_limit,gdtr_base,gdtr_limit;
 U64 msr_efer,msr_apic;
 #include "Dev"
 
@@ -42,10 +42,10 @@ U0 InitMem(U64 sz)
 
 #include "Mem"
 
-U64 Fetch8()  {return mem[rip++];}
-U64 Fetch64() {rip+=8;return RdMem(rip-8,8);}
-I64 FetchS8() {return *(mem+rip++)(I8 *);}
-I64 FetchS32() {rip+=4;return *(mem+rip-4)(I32 *);}
+U64 Fetch8()
+{
+  return mem[rip++];
+}
 
 U64 SizeMask(I64 size)
 {
@@ -59,10 +59,15 @@ I64 SignExtTo64(U64 value,I64 size)
 }
 
 I64 FetchImm(I64 size)
-{//A qword arithmetic immediate is a sign-extended dword.
-  if (size==1) return FetchS8;
-  if (size==2) {rip+=2;return RdMem(rip-2,2);}
-  return FetchS32;
+{//A sign-extended immediate. A qword operand takes a dword.
+  I64 res;
+  switch (size) {
+    case 1: res=*(mem+rip)(I8 *); break;
+    case 2: res=*(mem+rip)(I16 *); break;
+    default: size=4;res=*(mem+rip)(I32 *);
+  }
+  rip+=size;
+  return res;
 }
 
 U64 RdReg(I64 i,I64 size)
@@ -83,8 +88,17 @@ U0 WrReg(I64 i,I64 size,U64 value)
 
 #include "X86Decode"
 
-U64 RdRM(I64 sz) { if (isMem) return RdMem(ea, sz); return RdReg(rm, sz); }
-U0  WrRM(I64 sz, U64 v) { if (isMem) WrMem(ea, sz, v); else WrReg(rm, sz, v); }
+U64 RdRM(I64 size)
+{
+  if (isMem) return RdMem(ea,size);
+  return RdReg(rm,size);
+}
+
+U0 WrRM(I64 size,U64 val)
+{
+  if (isMem) WrMem(ea,size,val);
+  else WrReg(rm,size,val);
+}
 
 #include "Atom"
 #include "Shift"
@@ -120,7 +134,8 @@ U0 DoStr(I64 op,I64 size)
   Bool from_si;
   op&=~1;
   if (repf && !g_segbase && !(rfl&F_DF) && count<=mem_size && dst<mem_size &&
-	bytes<=mem_size-dst && (op==0xAA || op==0xA4 && src<mem_size && bytes<=mem_size-src)) {
+	bytes<=mem_size-dst &&
+	(op==0xAA || op==0xA4 && src<mem_size && bytes<=mem_size-src)) {
     if (op==0xA4) {
       //SMP and forward overlap must preserve each wide load/store.
       if (size==1 || g_ncore==1 && !(src<dst<src+bytes))
@@ -154,13 +169,13 @@ U0 DoStr(I64 op,I64 size)
       case 0x6E: IoOutWidth(reg[2].u16[0],value,size); break; //OUTS.
       case 0xAC: WrReg(0,size,value); break; //LODS.
       case 0xA6: case 0xAE: //CMPS/SCAS.
-        dst=RdMem(reg[7],size);
-        Arith(7,value,dst,size);
-        reg[7]+=delta;
-        break;
+	dst=RdMem(reg[7],size);
+	Arith(7,value,dst,size);
+	reg[7]+=delta;
+	break;
       default: //INS, MOVS, STOS.
-        WrMem(reg[7],size,value);
-        reg[7]+=delta;
+	WrMem(reg[7],size,value);
+	reg[7]+=delta;
     }
     if (from_si) reg[6]+=delta;
     if (!repf) break;
@@ -170,21 +185,16 @@ U0 DoStr(I64 op,I64 size)
 }
 
 U64 *MsrPtr(U32 index)
-{
+{//The MSRs V5.03 writes. Others drop the write.
   if (index==0x1B) return &msr_apic;
   if (index==0xC0000080) return &msr_efer;
   if (index==0xC0000100) return &msr_fsbase;
   if (index==0xC0000101) return &msr_gsbase;
   return NULL;
 }
+
 #include "CpuId"
-U0 Grp7()                                         // 0F 01 /digit: LGDT/LIDT/SGDT/SIDT
-{
-  I64 d = rg & 7; if (!isMem) return;
-  if      (d == 2) { gdtr_limit = RdMem(ea, 2); gdtr_base = RdMem(ea + 2, 8); }
-  else if (d == 3) { idtr_limit = RdMem(ea, 2); idtr_base = RdMem(ea + 2, 8); }
-  else if (d == 0) { WrMem(ea, 2, gdtr_limit); WrMem(ea + 2, 8, gdtr_base); }
-  else if (d == 1) { WrMem(ea, 2, idtr_limit); WrMem(ea + 2, 8, idtr_base); } }
+
 U0 DoInt(I64 vec)
 {//An interrupt in long mode saves the full stack frame.
   U64 gate=idtr_base+vec*16,off,sel;
@@ -195,91 +205,103 @@ U0 DoInt(I64 vec)
   g_cs=sel;rip=off;
 }
 
-U0 DoIret()                                       // IRETQ: pop RIP, CS, RFLAGS, RSP, SS
-{ U64 newsp; rip   = RdMem(reg[4] + 0, 8); g_cs  = RdMem(reg[4] + 8, 8); rfl   = RdMem(reg[4] + 16, 8); newsp = RdMem(reg[4] + 24, 8); g_ss  = RdMem(reg[4] + 32, 8); reg[4] = newsp; }
-
 #include "Fpu"
 
-// The scheduler saves/restores FPU+SSE state across task switches with these. The
-// XMM half MUST be exact (HolyC F64 math lives in SSE2 - a task resumed with stale
-// XMM computes garbage, e.g. the WinMgr's refresh timing). x87 regs round-trip as
-// F64 bits in the low 8 bytes of each 16-byte slot (they're empty at task start).
-U0 DoFxsave(U64 a)
-{
-  I64 i;
-  WrMem(a + 0, 2, x87_cw); WrMem(a + 2, 2, x87_sw); WrMem(a + 24, 4, 0x1F80);  // FCW/FSW/MXCSR
-  for (i = 0; i < 8; i++)  WrMem(a + 32 + i * 16, 8, fpr[i](U64));        // x87 ST(i)
-  for (i = 0; i < 16; i++) { WrMem(a + 160 + i * 16, 8, xmm_lo[i]); WrMem(a + 160 + i * 16 + 8, 8, xmm_hi[i]); }  // XMM
+U0 Fx(U64 a,Bool restore)
+{//FXSAVE and FXRSTOR. An x87 slot holds F64 bits in its low half.
+  I64 i,at;
+  U64 *p;
+  if (restore) {
+    x87_cw=RdMem(a,2);x87_sw=RdMem(a+2,2);
+  } else {
+    WrMem(a,2,x87_cw);WrMem(a+2,2,x87_sw);WrMem(a+24,4,0x1F80);
+  }
+  for (i=0;i<40;i++) {
+    if (i<8) {
+      p=&fpr[i];at=32+i*16;
+    } else {
+      p=&xmm_lo[i/2-4];at=96+i*8;
+      if (i&1) p=&xmm_hi[i/2-4];
+    }
+    if (restore) *p=RdMem(a+at,8);
+    else WrMem(a+at,8,*p);
+  }
 }
-U0 DoFxrstor(U64 a)
-{ I64 i; x87_cw = RdMem(a + 0, 2); x87_sw = RdMem(a + 2, 2); for (i = 0; i < 8; i++)  fpr[i] = RdMem(a + 32 + i * 16, 8)(F64); for (i = 0; i < 16; i++) { xmm_lo[i] = RdMem(a + 160 + i * 16, 8); xmm_hi[i] = RdMem(a + 160 + i * 16 + 8, 8); } }
 
 U0 Op0F(I64 sz)
-{
-  U64 op2, a, b, v,*msr; I64 cc,d; op2 = Fetch8();
-  if (lockf && !AtomOp(0x100|op2)) { AtomFault; return; }
-  if (op2 >= 0x80 && op2 <= 0x8F) { cc = op2 - 0x80; d = FetchS32; if (Cond(cc)) rip += d; return; }
-  if (op2 >= 0x90 && op2 <= 0x9F) { cc = op2 - 0x90; DecodeModRM(); WrRM(1,Cond(cc)); return; }
-  if (op2 >= 0x40 && op2 <= 0x4F) { cc = op2 - 0x40; DecodeModRM(); a = RdRM(sz); if (Cond(cc)) WrReg(rg, sz, a); else if (sz==4) WrReg(rg,4,RdReg(rg,4)); return; }  // CMOVcc
+{//Two-byte opcodes.
+  U64 op2=Fetch8,a,b,*msr,*lim;
+  I64 d;
+  if (lockf && !AtomOp(0x100|op2)) {
+    AtomFault;
+    return;
+  }
   switch (op2) {
-    case 0x1F: DecodeModRM(); break;                                              // multi-byte NOP
-    case 0xB6: DecodeModRM(); WrReg(rg, sz, RdRM(1) & 0xFF); break;               // MOVZX r, r/m8
-    case 0xB7: DecodeModRM(); WrReg(rg, sz, RdRM(2) & 0xFFFF); break;             // MOVZX r, r/m16
-    case 0xBE: DecodeModRM(); WrReg(rg, sz, SignExtTo64(RdRM(1), 1)); break;      // MOVSX r, r/m8
-    case 0xBF: DecodeModRM(); WrReg(rg, sz, SignExtTo64(RdRM(2), 2)); break;      // MOVSX r, r/m16
+    case 0x80...0x8F: //Jcc rel32.
+      d=FetchImm(4);
+      if (Cond(op2&15)) rip+=d;
+      break;
+    case 0x90...0x9F: DecodeModRM;WrRM(1,Cond(op2&15)); break;
+    case 0x40...0x4F: //CMOVcc writes a dword destination even when false.
+      DecodeModRM;a=RdRM(sz);
+      if (!Cond(op2&15)) a=RdReg(rg,sz);
+      WrReg(rg,sz,a);
+      break;
+    case 0xB6: case 0xB7: case 0xBE: case 0xBF: //MOVZX and MOVSX.
+      DecodeModRM;d=op2&1+1;a=RdRM(d)&SizeMask(d);
+      if (op2&8) a=SignExtTo64(a,d);
+      WrReg(rg,sz,a);
+      break;
     case 0xBC: case 0xBD: //BSF and BSR leave the destination on zero.
-      DecodeModRM;
-      a=RdRM(sz);
+      DecodeModRM;a=RdRM(sz);
       if (!a) rfl|=F_ZF;
       else {
 	rfl&=~F_ZF;
-	if (op2==0xBC) WrReg(rg,sz,Bsf(a));
-	else WrReg(rg,sz,Bsr(a));
+	if (op2&1) WrReg(rg,sz,Bsr(a));
+	else WrReg(rg,sz,Bsf(a));
       }
       break;
     case 0xAF:
       DecodeModRM;
       WrReg(rg,sz,MulRes(RdReg(rg,sz),RdRM(sz),sz,TRUE));
       break;
-    case 0x20: DecodeModRM(); if (rg==0) reg[rm]=cr0; else if (rg==2) reg[rm]=cr2; else if (rg==3) reg[rm]=cr3; else if (rg==4) reg[rm]=cr4; else if (rg==8) reg[rm]=cr8; else reg[rm]=0; break; // MOV r,CR
-    case 0x22: DecodeModRM(); if (rg==0) cr0=reg[rm]; else if (rg==2) cr2=reg[rm]; else if (rg==3) cr3=reg[rm]; else if (rg==4) cr4=reg[rm]; else if (rg==8) cr8=reg[rm]; break;             // MOV CR,r
-    case 0x21: DecodeModRM(); reg[rm]=0; break;                          // MOV r,DR (stub: debug regs read 0)
-    case 0x23: DecodeModRM(); break;                                     // MOV DR,r (stub)
-    case 0x31: reg[0]=tsc.u32[0];reg[2]=tsc>>32; break;                        // RDTSC
-    case 0x30: case 0x32: //WRMSR and RDMSR.
-      msr=MsrPtr(reg[1]);
-      if (op2==0x30) {
-	if (msr) *msr=reg[2]<<32|reg[0].u32[0];
-      } else {
-	v=0; if (msr) v=*msr;
-	reg[0]=v.u32[0];reg[2]=v>>32;
-      }
+    case 0x31: reg[0]=tsc.u32[0];reg[2]=tsc>>32; break; //RDTSC.
+    case 0x30: //WRMSR.
+      if (msr=MsrPtr(reg[1])) *msr=reg[2]<<32|reg[0].u32[0];
       break;
     case 0xA2: CpuId; break;
-    case 0x01: DecodeModRM(); Grp7(); break;                            // LGDT/LIDT/SGDT/SIDT
-    case 0x05: break;                                                    // SYSCALL (stub)
-    case 0x09: break;                                                    // WBINVD
-    case 0x0B: g_badop=0x0F0B; halted=2; break;                          // UD2
-    case 0x18: DecodeModRM(); break;                                     // PREFETCH
-    case 0xAE: DecodeModRM();                                            // FXSAVE/FXRSTOR/{L,S}DMXCSR/fences
-      if (isMem) { if      ((rg & 7) == 0) DoFxsave(ea); else if ((rg & 7) == 1) DoFxrstor(ea); else if ((rg & 7) == 3) WrMem(ea, 4, 0x1F80);
-      }                                                                 // register form = {L,M,S}FENCE: no-op
+    case 0x01: //SGDT, SIDT, LGDT and LIDT.
+      DecodeModRM;d=rg&7;
+      if (!isMem || d>3) break;
+      msr=&gdtr_base;lim=&gdtr_limit;
+      if (d&1) {msr=&idtr_base;lim=&idtr_limit;}
+      if (d&2) {*lim=RdMem(ea,2);*msr=RdMem(ea+2,8);}
+      else {WrMem(ea,2,*lim);WrMem(ea+2,8,*msr);}
       break;
-    case 0xA3: case 0xAB: case 0xB3: case 0xBB: //BT, BTS, BTR, BTC.
+    case 0x09: break; //WBINVD.
+    case 0xAE: //FXSAVE and FXRSTOR. Register forms are fences.
+      DecodeModRM;
+      if (isMem && rg&7<2) Fx(ea,rg&1);
+      break;
+    case 0xA3: case 0xAB: case 0xB3: case 0xBB: //BT, BTS, BTR and BTC.
       DecodeModRM;DoBit(op2>>3&3,RdReg(rg,sz),sz);
       break;
     case 0xBA:
-      DecodeModRM(1); d=(rg&7)-4; b=Fetch8&(sz*8-1);
-      DoBit(d,b,sz); break;
-    case 0xC3: DecodeModRM(); WrRM(sz, RdReg(rg, sz)); break;                    // MOVNTI r/m,r
-    default: g_badop = 0x0F00 | op2; halted = 2; HemuLog("BADOP0F op2=%X rip=%X\n", op2, rip); break; } }
+      DecodeModRM(1);b=Fetch8&(sz*8-1);DoBit(rg&7-4,b,sz);
+      break;
+    default:
+      g_badop=0x0F00|op2;halted=2;
+      HemuLog("BADOP0F op2=%X rip=%X\n",op2,rip);
+  }
+}
 
 #include "Video"
 #include "Render"
 
 U0 Step()
-{
-  U64 op, a, b, r, fault_rip=rip; I64 sz,stk_size=8,d,opn,r2,imm;
+{//One instruction. The render shortcut may replace a whole guest call.
+  U64 op,a,b,r,fault_rip=rip;
+  I64 sz,stk_size=8,d,opn,r2,imm;
 
   if (render_fast && render_gate[rip&0xFFFF] && RenderTry)
     return;
@@ -290,12 +312,16 @@ U0 Step()
       VideoCapture;
   }
   pfx66=0;repf=0;g_segbase=0;lockf=0;op=Fetch8;
-  while (g_pfx[op]) {                                  // legacy prefixes (one table lookup, not 11 compares)
-    if (op == 0x66) pfx66 = 1; else if (op == 0xF3) repf = 1; else if (op == 0xF2) repf = 2;
-    else if (op == 0x64) g_segbase = msr_fsbase;   // FS:
-    else if (op == 0x65) g_segbase = msr_gsbase;   // GS:
-    else if (op == 0xF0) lockf = 1;                // LOCK: make this instruction's mem RMW atomic (SMP)
-    op = mem[rip]; rip++;
+  while (g_pfx[op]) { //One table lookup finds a legacy prefix.
+    switch (op) {
+      case 0x66: pfx66=1; break;
+      case 0xF3: repf=1; break;
+      case 0xF2: repf=2; break;
+      case 0x64: g_segbase=msr_fsbase; break;
+      case 0x65: g_segbase=msr_gsbase; break;
+      case 0xF0: lockf=1; break;
+    }
+    op=Fetch8;
   }
   if (0x40<=op<=0x4F) {rex=op;op=Fetch8;}
   else rex=0;
@@ -332,7 +358,7 @@ U0 Step()
 
   switch (op) {
     case 0x90: break;
-    case 0xF4: halted = 1; break;
+    case 0xF4: halted=1; break;
     case 0xD8...0xDF: //x87 escapes.
       b=mem[rip];
       if (!OpX87(op)) {
@@ -340,43 +366,32 @@ U0 Step()
 	HemuLog("BADOPX87 op=%X rip=%X\n",g_badop,rip);
       }
       break;
-    case 0xFC: rfl &= ~F_DF; break;                      // CLD
-    case 0xFD: rfl |= F_DF; break;                       // STD
-    case 0xF8: rfl&=~F_CF; break;
-    case 0xF9: rfl|=F_CF; break;
-    case 0xF5: rfl^=F_CF; break;
+    case 0xF9: rfl|=F_CF; break; //STC, in Demo/Asm/AsmAndC3.
+    case 0xFC: rfl&=~F_DF; break; //CLD.
+    case 0xFD: rfl|=F_DF; break; //STD.
     case 0x0F: Op0F(sz); break;
-
-    case 0x80: DecodeModRM(1); RmRmw(rg&7,Fetch8,1); break;
-    case 0x83:
-      DecodeModRM(1); RmRmw(rg&7,FetchS8,sz); break;
-    case 0x81:
-      DecodeModRM(X86ImmLen(sz)); RmRmw(rg&7,FetchImm(sz),sz); break;
+    case 0x80: sz=1;
+    case 0x81: case 0x83: //Group 1 with an immediate.
+      d=X86ImmLen(sz);
+      if (op==0x83) d=1;
+      DecodeModRM(d);RmRmw(rg&7,FetchImm(d),sz);
+      break;
 
     case 0x84: sz=1;
     case 0x85: DecodeModRM;Arith(4,RdRM(sz),RdReg(rg,sz),sz); break;
-    case 0xA0: a = Fetch64(); WrReg(0, 1, RdMem(a, 1)); break;     // MOV AL, [moffs64]
-    case 0xA1: a = Fetch64(); WrReg(0, sz, RdMem(a, sz)); break;   // MOV [r/e/]AX, [moffs64]
-    case 0xA2: a = Fetch64(); WrMem(a, 1, RdReg(0, 1)); break;     // MOV [moffs64], AL
-    case 0xA3: a = Fetch64(); WrMem(a, sz, RdReg(0, sz)); break;   // MOV [moffs64], [r/e/]AX
     case 0xA8: sz=1;
     case 0xA9: b=FetchImm(sz);Arith(4,RdReg(0,sz),b,sz); break;
 
     case 0x86: DecodeModRM; RmRmw(12,RdReg(rg,1),1); break;
     case 0x87: DecodeModRM; RmRmw(12,RdReg(rg,sz),sz); break;
-    case 0x8E: DecodeModRM(); g_seg[rg & 7] = RdRM(2); break;     // MOV Sreg, r/m16 - selector stored, ignored (flat)
-    case 0x8C: DecodeModRM(); WrRM(2, g_seg[rg & 7]); break;      // MOV r/m16, Sreg
-    case 0xC6: DecodeModRM(1); WrRM(1, Fetch8()); break;          // MOV r/m8, imm8
-    case 0xC7: DecodeModRM(X86ImmLen(sz)); WrRM(sz,FetchImm(sz)); break;  // MOV r/m, imm (imm16 w/ 0x66, else imm32)
-    case 0x8D: DecodeModRM(); WrReg(rg, sz, ea); break;          // LEA
+    case 0xC6: sz=1;
+    case 0xC7: //MOV r/m,imm. A qword takes a sign-extended dword.
+      DecodeModRM(X86ImmLen(sz));WrRM(sz,FetchImm(sz));
+      break;
+    case 0x8D: DecodeModRM;WrReg(rg,sz,ea); break; //LEA.
     case 0x63: //MOVSXD. REX.W widens a dword; 66 selects a word.
       DecodeModRM;d=X86ImmLen(sz);
       WrReg(rg,sz,SignExtTo64(RdRM(d),d));
-      break;
-    case 0x91...0x97:  // XCHG eAX, r
-      r2 = (op - 0x90) | rex_base; a = reg[0]; b = RdReg(r2, sz); WrReg(0, sz, b); WrReg(r2, sz, a); break;
-    case 0x98:                                                                    // CBW / CWDE / CDQE
-      WrReg(0,sz,SignExtTo64(reg[0],sz/2));
       break;
     case 0x9C: StkPush(rfl); break; //PUSHFQ.
     case 0x9D: rfl=StkPop&~0x10000|2; break; //POPFQ.
@@ -399,19 +414,23 @@ U0 Step()
 
     case 0xB0...0xB7: sz=1;
     case 0xB8...0xBF:
-      if (sz==8) a=Fetch64;
-      else a=FetchImm(sz);
+      if (sz==8) {
+	a=*(mem+rip)(U64 *);rip+=8;
+      } else a=FetchImm(sz);
       WrReg(op&7|rex_base,sz,a);
       break;
 
-    case 0xC0: DecodeModRM(1); d = Fetch8();        DoShift(rg & 7, d, 1);  break;  // grp2 r/m8, imm8
-    case 0xC1: DecodeModRM(1); d = Fetch8();        DoShift(rg & 7, d, sz); break;  // grp2 r/m, imm8
-    case 0xD0: DecodeModRM();                      DoShift(rg & 7, 1, 1);  break;  // grp2 r/m8, 1
-    case 0xD1: DecodeModRM();                      DoShift(rg & 7, 1, sz); break;  // grp2 r/m, 1
-    case 0xD2: DecodeModRM(); d = RdReg(1, 1);     DoShift(rg & 7, d, 1);  break;  // grp2 r/m8, CL
-    case 0xD3: DecodeModRM(); d = RdReg(1, 1);     DoShift(rg & 7, d, sz); break;  // grp2 r/m, CL
-    case 0xD7: reg[0] = (reg[0] & 0xFFFFFFFFFFFFFF00) |                             // XLAT: AL = DS:[RBX+AL]
-               RdMem(reg[3] + (reg[0] & 0xFF) + g_segbase, 1)&0xFF; break;
+    case 0xC0...0xC1: case 0xD0...0xD3: //Group 2 by imm8, one or CL.
+      if (!(op&1)) sz=1;
+      DecodeModRM(op<0xD0);
+      if (op<0xD0) d=Fetch8;
+      else if (op&2) d=reg[1].u8[0];
+      else d=1;
+      DoShift(rg&7,d,sz);
+      break;
+    case 0xD7: //XLAT.
+      reg[0].u8[0]=RdMem(reg[3]+reg[0].u8[0]+g_segbase,1);
+      break;
 
     //Only Group 3 TEST has an immediate following the displacement.
     case 0xF6: case 0xF7:
@@ -439,7 +458,7 @@ U0 Step()
       else StkPush(RdReg(r2,stk_size),stk_size);
       break;
     case 0x68: case 0x6A:
-      if (op==0x6A) a=FetchS8;
+      if (op==0x6A) a=FetchImm(1);
       else a=FetchImm(stk_size);
       StkPush(a,stk_size);
       break;
@@ -454,32 +473,38 @@ U0 Step()
       DoStr(op,sz);
       break;
     case 0x70...0x7F: //Jcc rel8.
-      d = FetchS8; if (Cond(op - 0x70)) rip += d; break;
-    case 0xEB: d = FetchS8; rip += d; break;
-    case 0xE0: d = FetchS8; reg[1]--; if (reg[1] != 0 && !(rfl & F_ZF)) rip += d; break;  // LOOPNE
-    case 0xE1: d = FetchS8; reg[1]--; if (reg[1] != 0 &&  (rfl & F_ZF)) rip += d; break;  // LOOPE
-    case 0xE2: d = FetchS8; reg[1]--; if (reg[1] != 0) rip += d; break; 		  // LOOP
-    case 0xE3: d = FetchS8; if (reg[1] == 0) rip += d; break;				  // JRCXZ
-    case 0xE9: d = FetchS32; rip += d; break;
-    case 0xE8: d=FetchS32;StkPush(rip);rip+=d; break;
-    case 0xC2: d=RdMem(rip,2);rip=StkPop;reg[4]+=d; break;  // RET imm16 (HolyC callee-pops)
+      d=FetchImm(1);
+      if (Cond(op&15)) rip+=d;
+      break;
+    case 0xEB: d=FetchImm(1);rip+=d; break;
+    case 0xE2: d=FetchImm(1);if (--reg[1]) rip+=d; break; //LOOP.
+    case 0xE9: d=FetchImm(4);rip+=d; break;
+    case 0xE8: d=FetchImm(4);StkPush(rip);rip+=d; break;
+    case 0xC2: d=RdMem(rip,2);rip=StkPop;reg[4]+=d; break; //RET imm16.
     case 0xC3: rip=StkPop; break;
 
-    case 0xFA: rfl &= ~F_IF; break;                                 // CLI
-    case 0xFB: rfl |= F_IF; break;                                  // STI
+    case 0xFA: rfl&=~F_IF; break; //CLI.
+    case 0xFB: rfl|=F_IF; break; //STI.
     case 0xE4...0xE7: case 0xEC...0xEF: //IN and OUT, immediate port or DX.
       if (op&8) d=reg[2].u16[0]; else d=Fetch8;
       if (!(op&1)) sz=1;
       if (op&2) IoOutWidth(d,RdReg(0,sz),sz);
       else WrReg(0,sz,IoInWidth(d,sz));
       break;
-    case 0xCC: DoInt(3); break; 			      // INT3
-    case 0xCD: d = Fetch8(); DoInt(d); break;		      // INT n
-    case 0xCF: DoIret(); break;                                     // IRETQ
+    case 0xCD: DoInt(Fetch8); break; //INT n.
+    case 0xCF: //IRETQ.
+      rip=StkPop;g_cs=StkPop;rfl=StkPop;a=StkPop;
+      g_ss=StkPop;reg[4]=a;
+      break;
 
-    default: g_badop = op; halted = 2; HemuLog("BADOP op=%X rip=%X b=%X %X %X %X\n", op, rip, mem[rip-2], mem[rip-1], mem[rip], mem[rip+1]); break; } }
+    default:
+      g_badop=op;halted=2;
+      HemuLog("BADOP op=%X rip=%X b=%X %X %X %X\n",op,rip,
+	    mem[rip-2],mem[rip-1],mem[rip],mem[rip+1]);
+  }
+}
 
-#include "GuestCall"               // host-injected guest calls (backend execution API); needs Step(), hooks into Run() below
+#include "GuestCall" //Host calls into the guest. Run below hooks them.
 
 U64 RamBase()
 {//Where guest RAM starts in this program's memory.
@@ -560,8 +585,8 @@ U0 Run(I64 maxi)
     if (g_win_surface) {
       lim=g_win_start+WIN_SURFACE_LIMIT;
       if (halted || rfl&F_IF || icount>=lim) {
-        halted=4;
-        break;
+	halted=4;
+	break;
       }
       batch=1;
     }
@@ -586,27 +611,27 @@ U0 Run(I64 maxi)
     } else {
       b=0;
       if (g_jit_on && !g_capture_gate[rip&0xFFFF]) {
-        slot=&g_jit_slots[JitSlotNum(rip)];
-        warm=JitSlotWarm(slot,rip,65);
-        if (warm>0) {
+	slot=&g_jit_slots[JitSlotNum(rip)];
+	warm=JitSlotWarm(slot,rip,65);
+	if (warm>0) {
 	  if ((pending || g_win_surface) && !(rfl&F_IF)) b=__jit_dispatch(-cap);
 	  else b=__jit_dispatch(cap);
-        } else if (warm<0)
-          JitCacheCompile(rip);
+	} else if (warm<0)
+	  JitCacheCompile(rip);
       }
       if (!b) {
 	batch=MinI64(batch,cap);
-        while (b<batch) {
-          Step;
-          b++;
-          if (halted || g_win_surface || (pending && rfl&F_IF))
-            break;
+	while (b<batch) {
+	  Step;
+	  b++;
+	  if (halted || g_win_surface || pending && rfl&F_IF)
+	    break;
 	  if (g_jit_on) {
 	    warm=JitSlotWarm(&g_jit_slots[JitSlotNum(rip)],rip,65);
 	    if (warm<0) warm=JitCacheCompile(rip);
 	    if (warm>0) break;
 	  }
-        }
+	}
       }
     }
     icount+=b;
