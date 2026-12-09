@@ -63,8 +63,8 @@ U0 JitStringBody(CWasmBuf *f,I64 op,I64 size,Bool eager)
 }
 
 U0 JitShift(CWasmBuf *f,CX86Operand *m,I64 size,I64 op,I64 cnt)
-{
-  I64 bits=size*8,n=cnt,mask=1;
+{//A count of -1 is CL's, masked in local 47. Only a nonzero one sets flags.
+  I64 bits=size*8,n=cnt,mask=0x801;
   Bool through=op==2 || op==3;
   if (op<2) n%=bits;
   else if (through && size<4) n%=bits+1;
@@ -74,7 +74,7 @@ U0 JitShift(CWasmBuf *f,CX86Operand *m,I64 size,I64 op,I64 cnt)
     if (through) {
       WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);WasmArg(f,W_LOCAL_SET,1);
     }
-    WasmI64(f,n);WasmArg(f,W_LOCAL_SET,47);
+    if (n>0) {WasmI64(f,n);WasmArg(f,W_LOCAL_SET,47);}
     WasmI64(f,bits);WasmArg(f,W_LOCAL_SET,46);
     WasmI64(f,0xFFFFFFFFFFFFFFFF>>(64-bits));WasmArg(f,W_LOCAL_SET,45);
     WasmCase(f,jit_expr_X86ShiftValue,jit_expr_X86ShiftValue_off,op);
@@ -82,8 +82,11 @@ U0 JitShift(CWasmBuf *f,CX86Operand *m,I64 size,I64 op,I64 cnt)
   WasmArg(f,W_LOCAL_TEE,2);JitOperand(f,m,size,TRUE);
   if (!cnt || through && !n) return;
   if (op>=4) mask|=0xC4;
-  if (cnt==1) mask|=0x800;
-  JitDefer(f,JIT_SHIFT,size,mask,op,n);
+  if (cnt>0) JitDefer(f,JIT_SHIFT,size,mask,op,n);
+  else {
+    WasmArg(f,W_LOCAL_GET,47);WasmByte(f,W_I32_WRAP_I64);WasmArg(f,W_IF,0x40);
+    JitShiftFlags(f,size,op,-1,mask);WasmByte(f,W_END);
+  }
 }
 
 U0 JitPushAddr(CWasmBuf *f,I64 size)
@@ -291,6 +294,10 @@ Bool JitIntOp(CWasmBuf *f)
     }
     if (m.is_mem) JitEa(f,&m,d->j);
     JitShift(f,&m,size,m.reg_num&7,cnt);
+  } else if ((op==0xD2 || op==0xD3) && JitImm(1,FALSE)>>3&7>=4) {
+    JitMaterialize(f);JitModRm(&m,f);
+    JitRegRd(f,1,1);WasmImmOp(f,W_I64_AND,63>>(size<8));
+    WasmArg(f,W_LOCAL_SET,47);JitShift(f,&m,size,m.reg_num&7,-1);
   } else if (op==0xF6 || op==0xF7) {
     if (ext>=6) JitMaterialize(f);
     if (m.is_mem) {

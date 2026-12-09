@@ -65,7 +65,7 @@ U0 JitShiftFlags(CWasmBuf *g,I64 size,I64 op,I64 n,I64 mask)
 {
   I64 bits=size*8;
   JitKeepBits(g,jit_host.rfl,mask);
-  WasmI64(g,n);WasmArg(g,W_LOCAL_SET,47);
+  if (n>0) {WasmI64(g,n);WasmArg(g,W_LOCAL_SET,47);}
   WasmI64(g,bits);WasmArg(g,W_LOCAL_SET,46);
   WasmCase(g,jit_expr_X86ShiftCarry,jit_expr_X86ShiftCarry_off,op);
   WasmArg(g,W_LOCAL_TEE,1);WasmByte(g,W_I64_OR);

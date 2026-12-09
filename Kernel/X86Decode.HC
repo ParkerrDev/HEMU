@@ -4,6 +4,18 @@ I64 X86ImmLen(I64 size)
   return 4;
 }
 
+Bool AtomOp(I64 op)
+{//Opcodes that accept LOCK. Each handler faults on its other forms.
+  if (op<0x38 && op&7<=1) return TRUE;
+  switch (op) {
+    case 0x0F:case 0x80...0x83:case 0x86:case 0x87:
+    case 0xF6:case 0xF7:case 0xFE:case 0xFF:
+    case 0x1AB:case 0x1B3:case 0x1BA:case 0x1BB:
+      return TRUE;
+  }
+  return FALSE;
+}
+
 #ifdef HEMU_JIT
 class CX86Operand
 {

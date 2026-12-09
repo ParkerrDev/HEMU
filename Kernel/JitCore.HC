@@ -103,12 +103,15 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 	  break;
 	} else break;
       }
-      if (prefix>15 || jit_bad_code || locked || d->seg<0) break;
+      if (prefix>15 || jit_bad_code || d->seg<0) break;
       if (d->rex) byte=JitImm(1)&255;
       d->op=byte;
       if (d->op==0x0F) {
 	d->two=TRUE;d->op=JitImm(1)&255;
       }
+      if (locked && (jit_host.shared || !AtomOp(d->two<<8|d->op) ||
+	    JitImm(1,FALSE)&0xC0==0xC0))
+	break;
       d->size=4;
       if (d->rex&8) d->size=8;
       else if (pfx66) d->size=2;

@@ -602,8 +602,9 @@ U0 Run(I64 maxi)
           if (halted || g_win_surface || (pending && rfl&F_IF))
             break;
 	  if (g_jit_on) {
-	    slot=&g_jit_slots[JitSlotNum(rip)];
-	    if (JitSlotCnt(slot,rip)>0) break;
+	    warm=JitSlotWarm(&g_jit_slots[JitSlotNum(rip)],rip,65);
+	    if (warm<0) warm=JitCacheCompile(rip);
+	    if (warm>0) break;
 	  }
         }
       }

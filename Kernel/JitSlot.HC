@@ -17,8 +17,10 @@ I64 JitSlotCnt(CJitSlot *s,I64 pc)
 
 I64 JitSlotWarm(CJitSlot *s,I64 pc,I64 visits)
 {//A count of zero parks unsupported instructions until their code changes.
+//Rivals for a slot share its warm count, so one of them still binds.
   if (!s->state || s->page!=pc>>16) {
-    s->page=pc>>16;s->state=JIT_BOUND-visits;
+    if (!(0<s->state<JIT_BOUND)) s->state=JIT_BOUND-visits;
+    s->page=pc>>16;
   }
   if (s->state>=JIT_BOUND) return s->state-JIT_BOUND;
   if (++s->state==JIT_BOUND) return -1;
