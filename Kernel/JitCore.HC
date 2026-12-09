@@ -8,7 +8,7 @@ class CJitHost
 #include "X86Wide"
 #include "X86Math" //JitBuild inlines these HolyC functions into guest blocks.
 
-CWasmBuf jit_module,jit_work; //Scratch passes from block assembly to module assembly.
+CWasmBuf jit_module,jit_work; //Scratch from block to module assembly.
 
 class CJitDecode
 {
@@ -60,7 +60,8 @@ Bool JitCodeMatches(I64 cnt)
 I64 JitDispatch()
 {
   jit_module.cnt=0;
-  if (jit_host.shared) WasmCopy(&jit_module,jit_chain_shared,sizeof(jit_chain_shared));
+  if (jit_host.shared)
+    WasmCopy(&jit_module,jit_chain_shared,sizeof(jit_chain_shared));
   else WasmCopy(&jit_module,jit_chain,sizeof(jit_chain));
   return jit_module.cnt;
 }
@@ -98,8 +99,7 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
 	  if (byte==0x64) d->seg=jit_host.fs;
 	  else d->seg=jit_host.gs;
 	  if (!d->seg) d->seg=-1; //This host did not provide the segment base.
-	}
-	else if (byte==0xF3) d->rep=1;
+	} else if (byte==0xF3) d->rep=1;
 	else if (byte==0xF2) d->rep=2;
 	else if (byte==0xF0) locked=TRUE;
 	else if (byte==0x2E || byte==0x36 || byte==0x3E || byte==0x26) {}
@@ -154,7 +154,7 @@ I64 JitBuild(I64 rip,I64 cnt,Bool no_fpr_cache=FALSE)
     }
     if (jit_bad_code) return 0; //A truncated input can grow.
     if (!d->n) {
-      jit_host.span=16; //An unsupported first instruction needs at most 15 bytes.
+      jit_host.span=16; //An unsupported first instruction is at most 15 bytes.
       return 0;
     }
     if (d->loop_cc>=0 && d->side_exit) {

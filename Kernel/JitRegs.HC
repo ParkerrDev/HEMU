@@ -88,7 +88,8 @@ U0 JitMemIO(CWasmBuf *f,U8 *ops,I64 size,I64 offset=0)
   JitRam(f,ops[align],offset,align);
 }
 
-U0 JitOperand(CWasmBuf *f,CX86Operand *m,I64 size,Bool write=FALSE,Bool reg_field=FALSE)
+U0 JitOperand(CWasmBuf *f,CX86Operand *m,I64 size,Bool write=FALSE,
+	Bool reg_field=FALSE)
 {//Route one r/m operand. A statically known RAM address needs no device branch.
   I64 type=0x7E,num;
   if (reg_field || !m->is_mem) {
@@ -100,15 +101,17 @@ U0 JitOperand(CWasmBuf *f,CX86Operand *m,I64 size,Bool write=FALSE,Bool reg_fiel
   }
   if (write) {WasmArg(f,W_LOCAL_SET,JIT_VALUE);type=0x40;}
   if (!m->known_ram) {
-    WasmArg(f,W_LOCAL_GET,3);WasmImmOp(f,W_I64_LT_U,JIT_MEM_SIZE);WasmArg(f,W_IF,type);
+    WasmArg(f,W_LOCAL_GET,3);WasmImmOp(f,W_I64_LT_U,JIT_MEM_SIZE);
+    WasmArg(f,W_IF,type);
   }
   JitMemAddr(f);
   if (write) {WasmArg(f,W_LOCAL_GET,JIT_VALUE);JitMemIO(f,jit_store,size);}
   else JitMemIO(f,jit_load,size);
   if (!m->known_ram) {
     WasmByte(f,W_ELSE);WasmArg(f,W_LOCAL_GET,3);WasmI64(f,size);
-    if (write) {WasmArg(f,W_LOCAL_GET,JIT_VALUE);WasmArg(f,W_CALL,JIT_CALL_WrMem);}
-    else WasmArg(f,W_CALL,JIT_CALL_RdMem);
+    if (write) {
+      WasmArg(f,W_LOCAL_GET,JIT_VALUE);WasmArg(f,W_CALL,JIT_CALL_WrMem);
+    } else WasmArg(f,W_CALL,JIT_CALL_RdMem);
     WasmByte(f,W_END);
   }
 }

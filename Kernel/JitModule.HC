@@ -1,4 +1,4 @@
-U8 jit_local_groups[9]={5,4,0x7E,1,0x7C,30,0x7E,9,0x7C}; //Five local groups; the last varies.
+U8 jit_local_groups[9]={5,4,0x7E,1,0x7C,30,0x7E,9,0x7C}; //Last group varies.
 
 I64 WasmLenSize(I64 n)
 {//Bytes in a WebAssembly vector length.
@@ -16,7 +16,8 @@ U0 JitModule(CWasmBuf *f)
   JitCodeGuard(f,jit_decode.rip,jit_decode.i);
   WasmI32(f,-2);WasmByte(f,W_RETURN);WasmByte(f,W_END);
   WasmI64(f,jit_decode.rip);WasmI64(f,jit_decode.n);
-  WasmArg(f,W_CALL,JIT_CALL_BlockBind);WasmByte(f,W_I32_WRAP_I64);WasmByte(f,W_END);
+  WasmArg(f,W_CALL,JIT_CALL_BlockBind);
+  WasmByte(f,W_I32_WRAP_I64);WasmByte(f,W_END);
   if (f->cnt>WASM_BUF_SIZE) {m->cnt=f->cnt;return;}
   probe=f->cnt-run;
   len=sizeof(jit_local_groups)+WasmLenSize(locals)+1+run+1;

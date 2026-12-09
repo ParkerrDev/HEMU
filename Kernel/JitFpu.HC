@@ -15,7 +15,8 @@ U0 JitFRound(CWasmBuf *f,Bool trunc)
   WasmArg(f,W_LOCAL_SET,36);
   if (trunc) {WasmArg(f,W_LOCAL_GET,36);WasmByte(f,W_F64_TRUNC);}
   else {
-    WasmWordRd(f,jit_host.cw);WasmImmOp(f,W_I64_SHR_U,10);WasmImmOp(f,W_I64_AND,3);
+    WasmWordRd(f,jit_host.cw);
+    WasmImmOp(f,W_I64_SHR_U,10);WasmImmOp(f,W_I64_AND,3);
     WasmArg(f,W_LOCAL_SET,0);
     WasmCopy(f,jit_expr_FIntRound,jit_expr_FIntRound_SIZE);
   }
@@ -26,7 +27,8 @@ U0 JitFInt(CWasmBuf *f,Bool trunc)
   JitFRound(f,trunc);WasmArg(f,W_LOCAL_SET,5);
   WasmI64(f,FIntBound(8));WasmArg(f,W_LOCAL_SET,45);
   WasmI64(f,trunc);WasmArg(f,W_LOCAL_SET,46);
-  WasmCopy(f,jit_expr_FIntBits,jit_expr_FIntBits_SIZE);WasmArg(f,W_LOCAL_SET,47);
+  WasmCopy(f,jit_expr_FIntBits,jit_expr_FIntBits_SIZE);
+  WasmArg(f,W_LOCAL_SET,47);
   JitKeepBits(f,jit_host.sw,0x200);WasmArg(f,W_LOCAL_GET,47);
   WasmByte(f,W_I64_OR);WasmMem(f,W_I64_STORE);
   WasmArg(f,W_LOCAL_GET,47);WasmImmOp(f,W_I64_EQ,1);WasmArg(f,W_IF,0x7E);

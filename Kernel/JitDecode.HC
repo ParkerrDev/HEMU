@@ -98,7 +98,8 @@ U0 JitMaterialize(CWasmBuf *f)
 
 //Pending CMP flags map directly to integer comparisons for these conditions.
 U8 jit_cmp_cond[16]={0,0,W_I64_LT_U,W_I64_GE_U,W_I64_EQ,W_I64_NE,
-	W_I64_LE_U,W_I64_GT_U,0,0,0,0,W_I64_LT_S,W_I64_GE_S,W_I64_LE_S,W_I64_GT_S};
+	W_I64_LE_U,W_I64_GT_U,0,0,0,0,
+	W_I64_LT_S,W_I64_GE_S,W_I64_LE_S,W_I64_GT_S};
 
 U0 JitPendingCond(CWasmBuf *f,I64 cc)
 {
@@ -134,7 +135,8 @@ U0 JitSkip(CWasmBuf *f,Bool base=FALSE)
 U0 JitExit(CWasmBuf *f,I64 rip,I64 done,Bool invalidate=FALSE)
 {//Write the completed prefix and return from the translated block.
   JitWriteFlags(f);
-  WasmI32(f,jit_host.rip_addr);WasmI64(f,rip);WasmMem(f,W_I64_STORE);JitCacheRegs(f);
+  WasmI32(f,jit_host.rip_addr);WasmI64(f,rip);WasmMem(f,W_I64_STORE);
+  JitCacheRegs(f);
   if (invalidate) {
     WasmI64(f,jit_decode.rip);WasmArg(f,W_CALL,JIT_CALL_CodeChanged);
   }
@@ -149,7 +151,8 @@ U0 JitFaultExit(CWasmBuf *f)
 
 U0 JitRamOperand(CWasmBuf *f,I64 span=1)
 {
-  WasmArg(f,W_LOCAL_GET,3);WasmImmOp(f,W_I64_GT_U,JIT_MEM_SIZE-span);JitFaultExit(f);
+  WasmArg(f,W_LOCAL_GET,3);WasmImmOp(f,W_I64_GT_U,JIT_MEM_SIZE-span);
+  JitFaultExit(f);
 }
 
 U0 JitStackOperand(CWasmBuf *f,I64 delta=0,I64 reg_num=4,I64 span=1)

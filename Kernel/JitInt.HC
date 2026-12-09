@@ -1,7 +1,8 @@
 U0 JitAluValue(CWasmBuf *f,I64 grp,I64 size,I64 save=W_LOCAL_SET)
 {//Operands are locals 0 and 1; the result goes to local 2.
   if (grp==2 || grp==3) {
-    WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);WasmArg(f,W_LOCAL_SET,6);
+    WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);
+    WasmArg(f,W_LOCAL_SET,6);
     WasmI64(f,0xFFFFFFFFFFFFFFFF>>(64-size*8));WasmArg(f,W_LOCAL_SET,45);
   }
   WasmCase(f,jit_expr_X86AluValue,jit_expr_X86AluValue_off,grp);
@@ -72,7 +73,8 @@ U0 JitShift(CWasmBuf *f,CX86Operand *m,I64 size,I64 op,I64 cnt)
   JitOperand(f,m,size);WasmArg(f,W_LOCAL_SET,0);
   if (n) {
     if (through) {
-      WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);WasmArg(f,W_LOCAL_SET,1);
+      WasmWordRd(f,jit_host.rfl);WasmImmOp(f,W_I64_AND,1);
+      WasmArg(f,W_LOCAL_SET,1);
     }
     if (n>0) {WasmI64(f,n);WasmArg(f,W_LOCAL_SET,47);}
     WasmI64(f,bits);WasmArg(f,W_LOCAL_SET,46);
@@ -238,7 +240,8 @@ Bool JitIntOp(CWasmBuf *f)
     WasmI64(f,d->j);d->if_break=d->term=TRUE;
   } else if (op==0xCF) {
     JitStackOperand(f,0,4,40);jit_flag_cnt=0;
-    WasmI32(f,jit_host.rfl);JitSpAddr(f);JitRam(f,W_I64_LOAD,16);WasmMem(f,W_I64_STORE);
+    WasmI32(f,jit_host.rfl);JitSpAddr(f);JitRam(f,W_I64_LOAD,16);
+    WasmMem(f,W_I64_STORE);
     JitSpAddr(f);JitRam(f,W_I64_LOAD);
     JitSpAddr(f);JitRam(f,W_I64_LOAD,24);JitRegWr(f,4,8);
     d->if_break=d->term=TRUE;

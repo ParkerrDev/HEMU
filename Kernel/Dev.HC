@@ -21,7 +21,6 @@ class CPic
 {
   I64 base,mask,irr,isr,init_step;
 } pic[2];
-I64 irq_count;
 extern U0 KbdTick();
 #include "Time"
 #define KbdNow TscRead
@@ -59,7 +58,7 @@ U0 DevRst()
   AtaRst;
   MemSet(pic,0,sizeof(pic));
   pic[0].mask=pic[1].mask=0xFF;
-  irq_count=rtc_idx=rtc_time=0;
+  rtc_idx=rtc_time=0;
   spk_ctrl=0;
   MemSet(vga_dac,0,sizeof(vga_dac));
   VgaPaletteInit;
@@ -81,7 +80,6 @@ I64 PicNext()
     if (pending && (irq!=2 || chip!=pic)) { //The slave owns IRQ2.
       chip->irr&=~(1<<irq);
       chip->isr|=1<<irq;
-      irq_count++;
       return chip->base+irq;
     }
   }

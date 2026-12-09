@@ -16,5 +16,5 @@ U0 SnapDevSet()
   pic[0].mask=0xF8;pic[1].mask=0xEF;
   pic[0].irr=pic[1].irr=pic[0].isr=pic[1].isr=0;
   pit[0].reload=pit[0].divisor=pit_counter=1192;
-  tsc=irq_count=hpet_ctr=rtc_idx=icount=g_badop=0;
+  tsc=hpet_ctr=rtc_idx=icount=g_badop=0;
 }

@@ -80,7 +80,8 @@ U0 JitBranch(CWasmBuf *f,I64 cc,I64 target,I64 fall)
     if (!d->lazy_loop) JitMaterialize(f);
     d->loop_cc=cc;d->loop_fall=fall;
   } else {
-    JitMaterialize(f);WasmI64(f,target);WasmI64(f,fall);JitCond(f,cc);WasmByte(f,W_SELECT);
+    JitMaterialize(f);WasmI64(f,target);WasmI64(f,fall);
+    JitCond(f,cc);WasmByte(f,W_SELECT);
   }
   d->term=TRUE;
 }
@@ -94,7 +95,7 @@ U0 JitCodeGuard(CWasmBuf *f,I64 rip,I64 end)
   if (0<len<8) align=Bsr(len);
   size=1<<align;
   while (i<len) {
-    if (i+size>len) i=len-size; //Overlap the last word. Never read past the code.
+    if (i+size>len) i=len-size; //Overlap the last word, never past the code.
     word=*(bytes+i)(U64 *)&0xFFFFFFFFFFFFFFFF>>(64-size*8);
     WasmI32(f,jit_host.gbase+rip+i);WasmMem(f,jit_load[align],0,0);
     WasmImmOp(f,W_I64_NE,word);WasmArg(f,W_BR_IF,0);
@@ -135,7 +136,7 @@ U0 JitFinish(CWasmBuf *f)
   CJitSegment *segment;
   Bool loop=jit_decode.top_loop || jit_decode.loop_cc>=0;
   if (loop) {
-    jit_local_next++; //Keep the budget while local zero holds arithmetic operands.
+    jit_local_next++; //Keep the budget while local 0 holds operands.
     WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_ADD,1);
     WasmArg(f,W_LOCAL_SET,4);
     if (jit_decode.joined) {

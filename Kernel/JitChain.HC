@@ -15,8 +15,9 @@ U0 JitChainForget(CJitSlot *slots,U64 *counts,I64 rip)
   }
 }
 
-I64 JitChainRun(U32 *pc,CJitSlot *slots,U64 *counts,U8 *fast,U8 *gate,I64 request)
-{//Run whole blocks within the device budget. A negative budget stops after IF changes.
+I64 JitChainRun(U32 *pc,CJitSlot *slots,U64 *counts,U8 *fast,U8 *gate,
+	I64 request)
+{//Run whole blocks within the device budget. Negative stops when IF changes.
   I64 limit=request<<32>>32,rip,slot,result,stop=0,i;
   U64 count,remaining;
   I64 (*block)(I64 budget);
@@ -44,7 +45,7 @@ I64 JitChainRun(U32 *pc,CJitSlot *slots,U64 *counts,U8 *fast,U8 *gate,I64 reques
 #ifdef JIT_PRIVATE
       count=JitBlockCnt(rip);
 #endif
-      if (count-1>=remaining) break; //Reject an empty slot or a block larger than the budget.
+      if (count-1>=remaining) break; //An empty slot, or a block over budget.
       block=slot;
       result=(*block)(remaining);
       count=result&0x3FFFFFFF;

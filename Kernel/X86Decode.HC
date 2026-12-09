@@ -27,14 +27,14 @@ U8 *X86ModRm(CX86Operand *m,U8 *pc,I64 prefix)
 #else
 Bool DecodeModRM(I64 immlen=0)
 #endif
-{//The translator retains base and index. The interpreter can use their values now.
+{//The translator keeps base and index. The interpreter uses their values now.
 #ifndef HEMU_JIT
   CCpuState *cpu=&g_cpu_st[MyCore];
   U8 *pc=mem+cpu->f_rip;
   I64 prefix=cpu->f_rex;
 #endif
   I64 byte=*pc++,mod=byte>>6,reg_num=byte>>3&7|prefix<<1&8,
-        r_m=byte&7|prefix<<3&8,base=r_m,index=-1,shift=0,disp=0,sib;
+	r_m=byte&7|prefix<<3&8,base=r_m,index=-1,shift=0,disp=0,sib;
 #ifdef HEMU_JIT
   m->reg_num=reg_num;m->r_m=r_m;
   if (!(m->is_mem=mod!=3)) return pc;
