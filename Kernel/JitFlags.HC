@@ -52,15 +52,6 @@ U0 JitCond(CWasmBuf *f,I64 cc)
   if (cc&1) WasmByte(f,W_I32_EQZ);
 }
 
-U0 JitMulFlags(CWasmBuf *g,I64 size,Bool is_signed)
-{
-  JitKeepBits(g,jit_host.rfl,0x801);
-  WasmI64(g,0xFFFFFFFFFFFFFFFF>>(64-size*8));WasmArg(g,W_LOCAL_SET,45);
-  WasmI64(g,is_signed<<(size*8-1));WasmArg(g,W_LOCAL_SET,46);
-  WasmCopy(g,jit_expr_X86MulFlags,jit_expr_X86MulFlags_SIZE);
-  WasmByte(g,W_I64_OR);WasmMem(g,W_I64_STORE);
-}
-
 U0 JitShiftFlags(CWasmBuf *g,I64 size,I64 op,I64 n,I64 mask)
 {
   I64 bits=size*8;

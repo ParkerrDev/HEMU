@@ -85,7 +85,6 @@ U0 WrReg(I64 i,I64 size,U64 value)
 }
 
 #include "Alu"
-
 #include "X86Decode"
 
 U64 RdRM(I64 size)
@@ -302,7 +301,6 @@ U0 Step()
 {//One instruction. The render shortcut may replace a whole guest call.
   U64 op,a,b,r,fault_rip=rip;
   I64 sz,stk_size=8,d,opn,r2,imm;
-
   if (render_fast && render_gate[rip&0xFFFF] && RenderTry)
     return;
   if (g_capture_gate[rip&0xFFFF]) {
@@ -328,7 +326,6 @@ U0 Step()
   if (rex&8) sz=8;
   else if (pfx66) sz=stk_size=2;
   else sz=4;
-
   if (lockf && !AtomOp(op)) { AtomFault; return; }
   if (op<0x40 && op&7<=5) {
     if (!(op&1)) sz=1;
@@ -355,7 +352,6 @@ U0 Step()
     else WrRM(sz,RdReg(rg,sz));
     return;
   }
-
   switch (op) {
     case 0x90: break;
     case 0xF4: halted=1; break;
@@ -376,12 +372,10 @@ U0 Step()
       if (op==0x83) d=1;
       DecodeModRM(d);RmRmw(rg&7,FetchImm(d),sz);
       break;
-
     case 0x84: sz=1;
     case 0x85: DecodeModRM;Arith(4,RdRM(sz),RdReg(rg,sz),sz); break;
     case 0xA8: sz=1;
     case 0xA9: b=FetchImm(sz);Arith(4,RdReg(0,sz),b,sz); break;
-
     case 0x86: DecodeModRM; RmRmw(12,RdReg(rg,1),1); break;
     case 0x87: DecodeModRM; RmRmw(12,RdReg(rg,sz),sz); break;
     case 0xC6: sz=1;
@@ -411,7 +405,6 @@ U0 Step()
       a=RdRM(sz);imm=FetchImm(d);
       WrReg(rg,sz,MulRes(a,imm,sz,TRUE));
       break;
-
     case 0xB0...0xB7: sz=1;
     case 0xB8...0xBF:
       if (sz==8) {
@@ -419,7 +412,6 @@ U0 Step()
       } else a=FetchImm(sz);
       WrReg(op&7|rex_base,sz,a);
       break;
-
     case 0xC0...0xC1: case 0xD0...0xD3: //Group 2 by imm8, one or CL.
       if (!(op&1)) sz=1;
       DecodeModRM(op<0xD0);
@@ -431,14 +423,12 @@ U0 Step()
     case 0xD7: //XLAT.
       reg[0].u8[0]=RdMem(reg[3]+reg[0].u8[0]+g_segbase,1);
       break;
-
     //Only Group 3 TEST has an immediate following the displacement.
     case 0xF6: case 0xF7:
       if (op==0xF6) sz=1;
       d=0; if (mem[rip]>>3&7<=1) d=X86ImmLen(sz);
       DecodeModRM(d);Grp3(sz,fault_rip);
       break;
-
     case 0xFE: sz=1;
     case 0xFF:
       DecodeModRM;
@@ -451,7 +441,6 @@ U0 Step()
       else if (d==6) StkPush(RdRM(stk_size),stk_size);
       else {g_badop=op;halted=2;}
       break;
-
     case 0x50...0x5F: //PUSH/POP register, including RSP itself.
       r2=op&7|rex_base;
       if (op&8) WrReg(r2,stk_size,StkPop(stk_size));
@@ -466,7 +455,6 @@ U0 Step()
       reg[4]=reg[5];WrReg(5,stk_size,StkPop(stk_size));
       break;
     case 0x99: WrReg(2,sz,SignExtTo64(reg[0],sz)>>63); break; //CWD/CDQ/CQO.
-
     case 0x6C...0x6F: if (sz==8) sz=4; //INS/OUTS have no 64-bit operand.
     case 0xA4...0xA7: case 0xAA...0xAF:
       if (!(op&1)) sz=1;
@@ -482,7 +470,6 @@ U0 Step()
     case 0xE8: d=FetchImm(4);StkPush(rip);rip+=d; break;
     case 0xC2: d=RdMem(rip,2);rip=StkPop;reg[4]+=d; break; //RET imm16.
     case 0xC3: rip=StkPop; break;
-
     case 0xFA: rfl&=~F_IF; break; //CLI.
     case 0xFB: rfl|=F_IF; break; //STI.
     case 0xE4...0xE7: case 0xEC...0xEF: //IN and OUT, immediate port or DX.
@@ -496,7 +483,6 @@ U0 Step()
       rip=StkPop;g_cs=StkPop;rfl=StkPop;a=StkPop;
       g_ss=StkPop;reg[4]=a;
       break;
-
     default:
       g_badop=op;halted=2;
       HemuLog("BADOP op=%X rip=%X b=%X %X %X %X\n",op,rip,

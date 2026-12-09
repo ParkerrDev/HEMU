@@ -18,7 +18,7 @@ U64 MulRes(U64 arg1,U64 arg2,I64 size,Bool sign,U64 *_high=NULL)
 U0 Grp3(I64 size,U64 fault_rip)
 {//F6/F7 share TEST, unary arithmetic, full products and dividends.
   I64 op=rg&7;
-  U64 arg,res,high,imm;
+  U64 arg,res,high;
   if (op==2 || op==3) {
     RmRmw(8+op,0,size);
     return;
@@ -29,8 +29,7 @@ U0 Grp3(I64 size,U64 fault_rip)
   }
   arg=RdRM(size);
   if (op<=1) {
-    imm=FetchImm(size);
-    Arith(4,arg,imm,size);
+    Arith(4,arg,FetchImm(size),size);
     return;
   }
   if (op<=5) res=MulRes(arg,RdReg(0,size),size,op==5,&high);

@@ -1,7 +1,6 @@
 U0 AtomFault()
 {//Retain unsupported atomic operands without a partial update.
-  g_badop=0xF0;
-  halted=2;
+  g_badop=0xF0;halted=2;
 }
 
 U64 RmRmw(I64 op,U64 arg,I64 size)
@@ -13,12 +12,9 @@ U64 RmRmw(I64 op,U64 arg,I64 size)
   Bool atomic=lockf || op==12 && isMem,split=FALSE;
   if (atomic) {
     if (addr>=mem_size) addr&=0xFFFFFFFFFF;
-    if (!isMem || op==7 || addr>=mem_size || size>mem_size-addr) {
-      AtomFault;
-      return 0;
-    }
     split=addr&7+size>8;
-    if (split && g_ncore>1 && (g_ncore>NCORES || !__bus_lock)) {
+    if (!isMem || op==7 || addr>=mem_size || size>mem_size-addr ||
+	  split && g_ncore>1 && (g_ncore>NCORES || !__bus_lock)) {
       AtomFault;
       return 0;
     }
@@ -62,9 +58,7 @@ U0 DoBit(I64 op,U64 bit,I64 size)
     return;
   }
   if (isMem) {
-    ea+=SignExtTo64(bit,size)>>3;
-    bit&=7;
-    size=1;
+    ea+=SignExtTo64(bit,size)>>3;bit&=7;size=1;
   } else
     bit&=size*8-1;
   mask=1<<bit;

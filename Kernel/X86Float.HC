@@ -54,16 +54,11 @@ F64 FIntRound(F64 value,I64 mode)
 F64 FArith(I64 op,F64 arg1,F64 arg2)
 {//The memory and ST0-destination opcode order.
   switch (op) {
-    case 0:
-      return arg1+arg2;
-    case 1:
-      return arg1*arg2;
-    case 4:
-      return arg1-arg2;
-    case 5:
-      return arg2-arg1;
-    case 6:
-      return arg1/arg2;
+    case 0: return arg1+arg2;
+    case 1: return arg1*arg2;
+    case 4: return arg1-arg2;
+    case 5: return arg2-arg1;
+    case 6: return arg1/arg2;
   }
   return arg2/arg1;
 }

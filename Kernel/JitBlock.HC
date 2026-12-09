@@ -111,15 +111,6 @@ U0 JitCount(CWasmBuf *f,I64 prefix=0)
   JitSkip(f);
 }
 
-U0 JitAnother(CWasmBuf *f)
-{
-  WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_LT_U,1024);
-  WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_ADD,1);
-  WasmImmOp(f,W_I64_MUL,jit_decode.n);
-  WasmArg(f,W_LOCAL_GET,jit_local_next-1);WasmByte(f,W_I64_LE_U);
-  WasmByte(f,W_I32_AND);
-}
-
 U0 JitLoopRip(CWasmBuf *f)
 {
   WasmI32(f,jit_host.rip_addr);WasmI64(f,jit_decode.rip);
@@ -148,7 +139,11 @@ U0 JitFinish(CWasmBuf *f)
     JitLoopRip(f);JitCacheRegs(f);
     WasmI64(f,jit_decode.rip);WasmArg(f,W_CALL,JIT_CALL_CodeChanged);
     JitCount(f);WasmByte(f,W_RETURN);WasmByte(f,W_END);
-    JitAnother(f);
+    WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_LT_U,1024);
+    WasmArg(f,W_LOCAL_GET,4);WasmImmOp(f,W_I64_ADD,1);
+    WasmImmOp(f,W_I64_MUL,jit_decode.n);
+    WasmArg(f,W_LOCAL_GET,jit_local_next-1);WasmByte(f,W_I64_LE_U);
+    WasmByte(f,W_I32_AND);
     if (!jit_decode.top_loop) {
       if (jit_decode.lazy_loop) JitPendingCond(f,jit_decode.loop_cc);
       else JitCond(f,jit_decode.loop_cc);

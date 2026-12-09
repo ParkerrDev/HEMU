@@ -10,6 +10,6 @@ U0 DoShift(I64 op,I64 cnt,I64 size)
   if (cnt && (n || op<2)) { //OF is undefined past one bit: use its rule.
     carry=X86ShiftCarry(op,val,res,n,bits);
     rfl=rfl&~(F_CF|F_OF)|carry|X86ShiftOverflow(op,val,res,bits,carry)<<11;
-    if (op>=4) SetZSP(res,size);
+    if (op>=4) rfl=rfl&~(F_ZF|F_SF|F_PF)|X86ZSP(res,mask,bits-1);
   }
 }

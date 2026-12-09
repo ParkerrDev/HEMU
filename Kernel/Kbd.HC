@@ -69,8 +69,7 @@ U0 KbdTick()
   I64 period;
   if (!kbd_repeat || !kbd_repeat_key)
     return;
-  period=kbd_type&7;
-  period+=8;
+  period=kbd_type&7|8;
   period<<=kbd_type>>3&3;
   period=period*NS_SEC/240;
   while (KbdNow()>=kbd_repeat_ns && kbd_qt-kbd_qh<62) {

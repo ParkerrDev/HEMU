@@ -1,4 +1,4 @@
-//Hash records, each led by its next pointer. GuestTaskTbl proves them live.
+//Hash records, each led by its next pointer. GuestSymInit proves them live.
 #define HTT_EXPORT_SYS_SYM	1
 #define HTT_GLBL_VAR	8
 #define HTT_CLASS	0x10
@@ -29,13 +29,6 @@ Bool GuestStrIs(U64 a,GUEST_CHAR *st)
   return FALSE;
 }
 
-U64 GuestHashStr(GUEST_CHAR *st)
-{//SYS_HASH_STR: shift left through the carry and add each byte.
-  U64 res=0;
-  while (*st) res=(res<<1|res>>63)+*st++;
-  return res+(res>>16)+(res>>15&1);
-}
-
 U64 GuestNamedRecord(U64 p,GUEST_CHAR *name,I64 str_off,I64 limit,I64 mask=0)
 {//CHash and CMemberLst both begin with a next pointer.
   while (p && p<mem_size && limit--) {
@@ -50,7 +43,10 @@ U64 GuestNamedRecord(U64 p,GUEST_CHAR *name,I64 str_off,I64 limit,I64 mask=0)
 U64 GuestHashFind(GUEST_CHAR *st,I64 mask)
 {//Search Adam's table and its parents with one hash of the name.
   I64 i;
-  U64 e,t=sym_tbl,hash=GuestHashStr(st);
+  U64 e,t=sym_tbl,hash=0;
+  GUEST_CHAR *s=st;
+  while (*s) hash=(hash<<1|hash>>63)+*s++; //SYS_HASH_STR, carry through.
+  hash+=(hash>>16)+(hash>>15&1);
   for (i=0;t && i<16;i++,t=GuestU64(t)) {
     e=GuestU64(GuestU64(t+TBL_BODY)+(hash&GuestU64(t+TBL_MASK))*8);
     if (e=GuestNamedRecord(e,st,HASH_STR,0x100000,mask)) return e;
@@ -132,27 +128,22 @@ Bool GuestTblChainOk(U64 t)
   return FALSE;
 }
 
-I64 GuestTaskTbl(U64 task)
-{//Takes a CTask's chain of tables: the member whose chain holds a class
-//CTask that says that member is hash_table. Returns its offset, else 0.
+Bool GuestSymInit(U64 task)
+{//Finds Adam's table through the chain of the captured task's: the member
+//whose chain holds a class CTask that says that member is hash_table.
   I64 off;
+  U64 a;
+  sym_class_base=0;
   for (off=8;off<4096;off+=8) {
     sym_tbl=GuestU64(task+off);
     if (GuestTblChainOk(sym_tbl) && (sym_ml_offset=GuestMlOffset()) &&
 	  GuestMember("CTask","hash_table")==off)
-      return off;
+      break;
   }
-  sym_tbl=0;
-  return 0;
-}
-
-Bool GuestSymInit(U64 task)
-{//Finds Adam's table through the chain of the captured task's.
-  I64 off;
-  U64 a;
-  sym_class_base=0;
-  if (!(off=GuestTaskTbl(task)))
+  if (off>=4096) {
+    sym_tbl=0;
     return FALSE;
+  }
   sym_fun_exe=GuestMember("CHashFun","exe_addr");
   sym_fun_args=GuestMember("CHashFun","arg_cnt");
   sym_var_data=GuestMember("CHashGlblVar","data_addr");

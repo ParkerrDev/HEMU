@@ -290,11 +290,7 @@ Bool JitIntOp(CWasmBuf *f)
   } else if (op==0xC0 || op==0xC1 || op==0xD0 || op==0xD1) {
     JitModRm(&m);
     cnt=1;
-    if (op<0xD0) {
-      cnt=JitImm(1);
-      if (size==8) cnt&=63;
-      else cnt&=31;
-    }
+    if (op<0xD0) cnt=JitImm(1)&63>>(size<8);
     if (m.is_mem) JitEa(f,&m,d->j);
     JitShift(f,&m,size,m.reg_num&7,cnt);
   } else if ((op==0xD2 || op==0xD3) && JitImm(1,FALSE)>>3&7>=4) {

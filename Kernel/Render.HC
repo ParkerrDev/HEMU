@@ -154,9 +154,7 @@ Bool VideoTry(I64 index)
     if (v!=GuestU64(d+(cnt-1)*8)) //The last changed quad's plane bits.
       reg[2]=((v>>3&0x0101010101010101)*0x0102040810204080)>>56;
     DCBlotColor4(mem+a,mem+b,mem+d,cnt);
-    reg[3]=d+cnt*8;
-    reg[8]=a+cnt*2;
-    reg[9]=a+cnt*3;
+    reg[3]=d+cnt*8;reg[8]=a+cnt*2;reg[9]=a+cnt*3;
   } else {
     src=GuestU64(b);dst=GuestU64(d);
     v=GuestU64(a)&0xFFFFFFFFFF;
@@ -169,9 +167,7 @@ Bool VideoTry(I64 index)
       return FALSE;
     reg[3]=GuestU64(video_reverse); //Before the line can overwrite it.
     VideoLine(a,b,cnt,d,index==3);
-    reg[0]=b;
-    reg[8]=GuestU64(a);
-    carry=reg[8]<8;
+    reg[0]=b;reg[8]=GuestU64(a);carry=reg[8]<8;
   }
   reg[1]=0;
   Arith(5,1,1,8);

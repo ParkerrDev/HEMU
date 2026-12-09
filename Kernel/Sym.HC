@@ -21,14 +21,3 @@ class CGuestTask:CGrLineWin
 {
   I64 task_flags,next_task,win_z_num,rand_seed;
 } of_task;
-
-Bool GuestRasterFind()
-{
-  return GuestMembersGet("CDC","width\0height\0width_internal\0color\0"
-	"bkcolor\0dither_probability_u16\0cur_x\0cur_y\0collision_cnt\0"
-	"nearest_dist\0min_x\0min_y\0max_x\0max_y\0flags\0win_task\0body\0"
-	"depth_buf\0",of_dc.size) &&
-	GuestMembersGet("CTask","pix_left\0pix_top\0pix_right\0pix_bottom\0"
-	"scroll_x\0scroll_y\0scroll_z\0task_flags\0next_task\0win_z_num\0"
-	"rand_seed\0",of_task.lo);
-}

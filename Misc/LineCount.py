@@ -40,9 +40,9 @@ for path in sources:
         lines = count(path)
         total += lines
         print(f"{str(path.relative_to(root)):<23} {lines:4d}")
-print(f"{'Unique HolyC lines':<23} {total:4d} / 5057")
+print(f"{'Unique HolyC lines':<23} {total:4d} / 5000")
 for label, paths in (("Guest window app", guest_apps), ("Demos and self-test", fixtures)):
     lines = sum(len((root / p).read_bytes().splitlines()) for p in paths
                 if (root / p).is_file() and (root / p).resolve() not in seen)
     print(f"{label:<23} {lines:4d} (outside machine)")
-raise SystemExit(total > 5057)
+raise SystemExit(total > 5000)

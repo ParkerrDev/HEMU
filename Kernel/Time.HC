@@ -32,8 +32,7 @@ U0 TimeRst()
   tsc=hpet_ctr=hpet_frac=pit_counter=pit_frac=0;
   hpet_freq=100000000;
   MemSet(pit,0,sizeof(pit));
-  pit_latch=-1;
-  pit_rlo=TRUE;
+  pit_latch=-1;pit_rlo=TRUE;
   TimeFrame(0,0);
 }
 

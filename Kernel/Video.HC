@@ -8,8 +8,7 @@ U0 CaptureBuf(U64 src,Bool planar)
 	!__capture_lock) return;
   if (planar) VideoPlanes(mem+src,g_desk,FALSE);
   else MemCpy(g_desk,mem+src,bytes);
-  g_desk_ready=1;
-  g_desk_seq++;
+  g_desk_ready=1;g_desk_seq++;
   __capture_unlock;
 }
 

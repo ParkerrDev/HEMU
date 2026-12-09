@@ -48,29 +48,27 @@ U64 CaptureAt(U64 update,U8 *callee)
   return 0;
 }
 
-U0 CaptureInit()
-{//Observe GrUpdateScrn after its VGA and text updates return.
-  U64 update=GuestFun("GrUpdateScrn");
-  g_capture_rip=CaptureAt(update,"GrUpdateVGAGraphics");
-  g_capture_text=CaptureAt(update,"GrUpdateTextModeText");
-  video_image=guest.gr_image;
-}
-
 U0 HemuInit()
 {
   F64 resume_tS;
   I64 wall_line;
-  U64 wall;
+  U64 wall,update;
   InitMem(RAM_SIZE+SCR_SIZE);
   __snap_load(mem);
   g_gc_sentinel=RAM_SIZE+SCR_SIZE-16;
   mem[g_gc_sentinel]=0xF4;
   DevRst;
   SetSnapRegs;
-  if (g_names_ok=GuestNamesFind(g_cpu_st[0].f_msr_fsbase) && GuestRasterFind) {
+  if (g_names_ok=GuestNamesFind(g_cpu_st[0].f_msr_fsbase) &&
+	GuestMembersGet("CDC","width\0height\0width_internal\0color\0"
+	"bkcolor\0dither_probability_u16\0cur_x\0cur_y\0collision_cnt\0"
+	"nearest_dist\0min_x\0min_y\0max_x\0max_y\0flags\0win_task\0body\0"
+	"depth_buf\0",of_dc.size) &&
+	GuestMembersGet("CTask","pix_left\0pix_top\0pix_right\0pix_bottom\0"
+	"scroll_x\0scroll_y\0scroll_z\0task_flags\0next_task\0win_z_num\0"
+	"rand_seed\0",of_task.lo)) {
     hpet_freq=GuestU64(guest.hpet_freq);
-    //RAM-only captures omit device registers. Resume their display epoch
-    //so outstanding tS deadlines remain meaningful.
+    //RAM-only captures lack device clocks. Resume the epoch tS deadlines use.
     resume_tS=*(mem+guest.winmgr_last_refresh_tS)(F64 *);
     tsc=ToI64(resume_tS*NS_SEC);
     hpet_ctr=GuestU64(guest.hpet_initial)+ToI64(resume_tS*hpet_freq);
@@ -80,7 +78,10 @@ U0 HemuInit()
       g_clock_line=wall+wall_line;
       mem[g_clock_line]=0; //Wait for a fresh WallPaper clock before display.
     }
-    CaptureInit;
+    update=GuestFun("GrUpdateScrn"); //Capture after its VGA and text updates.
+    g_capture_rip=CaptureAt(update,"GrUpdateVGAGraphics");
+    g_capture_text=CaptureAt(update,"GrUpdateTextModeText");
+    video_image=guest.gr_image;
     RenderInit;
   } else
     HemuLog("HEMU: this guest lacks a name HEMU needs; emulating only.\n");

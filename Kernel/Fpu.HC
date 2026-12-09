@@ -1,7 +1,5 @@
-//The x87 stack uses F64 precision.
+//An x87 of F64 precision with the forms V5.03 runs or its compiler emits.
 //80-bit memory operands are rejected; this is not an 80-bit x87 model.
-//It has the forms V5.03 runs or its compiler emits, and no others.
-
 #include "X86Float"
 
 I64 F64ToInt(F64 value)
@@ -108,10 +106,7 @@ Bool FpuD9(I64 byte)
     case 0xF2: FPU_ST0=Tan(x);FPush(1.0); break;
     case 0xF3: y=Arg(x,FPU_ST1);FpuPop;FPU_ST0=y; break;
     case 0xF7: FpuPop; break; //FINCSTP.
-    case 0xF8: //FPREM.
-      y=FPU_ST1;
-      FPU_ST0=x-ToF64(F64ToInt(x/y))*y;
-      break;
+    case 0xF8: y=FPU_ST1;FPU_ST0=x-ToF64(F64ToInt(x/y))*y; break; //FPREM.
     case 0xFA: FPU_ST0=Sqrt(x); break;
     case 0xFC: FPU_ST0=FIntRound(x,x87_cw>>10&3); break;
     case 0xFD: FPU_ST0=x*Pow(2.0,ToF64(F64ToInt(FPU_ST1))); break;

@@ -1,11 +1,6 @@
 #include "X86Wide"
 #include "X86Math"
 
-U0 SetZSP(U64 val,I64 size)
-{
-  rfl=rfl&~(F_ZF|F_SF|F_PF)|X86ZSP(val,SizeMask(size),size*8-1);
-}
-
 U64 Arith(I64 op,U64 arg1,U64 arg2,I64 size)
 {//Commit the six arithmetic flags together. Logical operations clear AF.
   I64 sign_bit=size*8-1;

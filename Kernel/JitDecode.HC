@@ -85,8 +85,13 @@ U0 JitWriteFlags(CWasmBuf *f)
     p=&jit_flags[i];
     JitFlagOperands(f,p,FALSE);
     if (p->kind==JIT_SHIFT) JitShiftFlags(f,p->size,p->op,p->n,p->live);
-    else if (p->kind==JIT_MUL) JitMulFlags(f,p->size,p->op);
-    else if (p->kind>=JIT_INC) JitFlags(f,p->kind-JIT_INC,p->size,TRUE);
+    else if (p->kind==JIT_MUL) {
+      JitKeepBits(f,jit_host.rfl,0x801);
+      WasmI64(f,0xFFFFFFFFFFFFFFFF>>(64-p->size*8));WasmArg(f,W_LOCAL_SET,45);
+      WasmI64(f,p->op<<(p->size*8-1));WasmArg(f,W_LOCAL_SET,46);
+      WasmCopy(f,jit_expr_X86MulFlags,jit_expr_X86MulFlags_SIZE);
+      WasmByte(f,W_I64_OR);WasmMem(f,W_I64_STORE);
+    } else if (p->kind>=JIT_INC) JitFlags(f,p->kind-JIT_INC,p->size,TRUE);
     else JitFlags(f,p->kind,p->size);
   }
 }
