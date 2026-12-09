@@ -215,11 +215,10 @@ Bool RenderContextOk(U64 dc,U64 *points=NULL,CD3I32 *pt=NULL)
 	width=GuestU32(dc+of_dc.size[0]),height=GuestU32(dc+of_dc.size[1]),
 	stride=GuestU32(dc+of_dc.width_internal),extent=stride*(height+1),win;
   I64 i,scroll_z=0;
-  if (!RenderWriteSafe(dc,render_dc_size) || !(0<width<=4096) ||
-	!(0<height<=4096) || !(width<=stride<=4096) ||
-	!RenderRange(body,extent+1) || !RenderRange(zbuf,extent*4+1) ||
+  if (!RenderWriteSafe(dc,render_dc_size) || !(0<width<=stride<=4096) ||
+	!(0<height<=4096) || !RenderRange(body,extent+1) ||
+	!RenderRange(zbuf,extent*4+1) || GuestU64(msr_fsbase)!=msr_fsbase ||
 	!RenderReadSafe(msr_fsbase,render_task_size) ||
-	GuestU64(msr_fsbase)!=msr_fsbase ||
 	RenderHitsDC(msr_fsbase,render_task_size,dc,body,zbuf,extent,FALSE) ||
 	!RenderWriteSafe(body,extent) || !RenderWriteSafe(zbuf,extent*4) ||
 	!RenderWriteSafe(msr_fsbase+of_task.rand_seed,8) ||

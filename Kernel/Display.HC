@@ -35,8 +35,7 @@ Bool WinRateFind()
   limit=MinI64(sizeof(win_rate_text)-1,mem_size-fmt);
   for (i=0;i<limit && mem[fmt+i];i++);
   if (i+patched>=limit) return FALSE;
-  MemCpy(win_rate_text,"FPS:%2tf",8);
-  MemCpy(win_rate_text+8,mem+fmt+8-patched,i-7+patched);
+  MemCpy(win_rate_text,mem+fmt+8-patched,i-7+patched); //The text after it.
   win_rate_pool=pool;win_rate_clamp=clamp;win_rate_fmt=fmt;
   return TRUE;
 }
@@ -49,7 +48,7 @@ Bool WinRateSet(I64 rate)
   if (rate==30) {
     MemCpy(mem+win_rate_pool,win_rate_old,3*sizeof(U64));
     WrMem(win_rate_clamp,8,win_rate_old[3]);
-    StrCpy(mem+win_rate_fmt,win_rate_text);
+    MemCpy(mem+win_rate_fmt,"FPS:%2tf",8);
   } else {
     period=0.001;
     if (rate) period=1.0/rate;
@@ -58,8 +57,8 @@ Bool WinRateSet(I64 rate)
     WrMem(win_rate_pool+16,8,period(U64));
     WrMem(win_rate_clamp,8,9999.0(U64));
     MemCpy(mem+win_rate_fmt,"FPS%3tf",7);
-    StrCpy(mem+win_rate_fmt+7,win_rate_text+8);
   }
+  StrCpy(mem+win_rate_fmt+7+(rate==30),win_rate_text);
   //The old pacing grid belongs to the previous setting.
   WrMem(guest.winmgr_ideal_refresh_tS,8,
 	GuestU64(guest.winmgr_last_refresh_tS));

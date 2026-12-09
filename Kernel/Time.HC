@@ -1,6 +1,3 @@
-//A frame distributes elapsed nanoseconds over its instructions. The HPET
-//uses the captured frequency; the PIT counts at the crystal frequency.
-
 #define NS_SEC		1000000000
 #define PIT_FREQ	1193182 //The PIT's crystal, in Hz.
 
